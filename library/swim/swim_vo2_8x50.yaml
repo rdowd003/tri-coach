@@ -1,0 +1,101 @@
+id: swim_vo2_8x50
+sport: swim
+name: "VO2 sprints — 8×50"
+version: 1
+
+focus: vo2
+secondary_focus: [power]
+purpose: >
+  Top-end speed work. Short, hard, with plenty of rest. Develop the high-end you'll need for race starts and surges.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 40
+total_distance_m: 1500
+estimated_tss: 50
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "Mix drill / swim"
+      - reps: 4
+        distance_m: 25
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 10
+        note: "Build to fast"
+  - kind: main_set
+    name: "Sprint 50s"
+    criticality: required
+    distance_m: 800
+    intervals:
+      - reps: 8
+        distance_m: 50
+        stroke: freestyle
+        intensity: max
+        rest_sec: 45
+        note: "All out. Recover fully between each. Hold form."
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+        note: "Easy flush"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 4000
+  has_threshold: null
+  min_continuous_swim_m: 300
+
+cues:
+  - "These are 95%+ effort. If you're saving energy, you're doing it wrong."
+  - "Rest is non-negotiable — 45 sec means 45 sec, you need to recover."
+  - "If form falls apart by rep 6, slow down or take more rest."
+
+success_criteria:
+  - "All 8 within 2 sec of fastest"
+  - "Stroke count didn't blow up by more than 2 strokes on later reps"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

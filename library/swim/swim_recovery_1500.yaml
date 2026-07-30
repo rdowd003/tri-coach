@@ -1,0 +1,107 @@
+id: swim_recovery_1500
+sport: swim
+name: "Easy recovery — 1500"
+version: 1
+
+focus: recovery
+secondary_focus: [technique]
+purpose: >
+  Active recovery. Flush the legs, work on stroke without straining, feel better after than before.
+  HR stays low. If you finish tired, you went too hard.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 30
+total_distance_m: 1500
+estimated_tss: 20
+
+steps:
+  - kind: warmup
+    name: "Easy swim"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+        note: "Long and smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: choice
+        intensity: easy
+        rest_sec: 15
+        note: "Mix strokes — back, breast, free"
+  - kind: main_set
+    name: "Technique pyramid"
+    criticality: required
+    distance_m: 900
+    intervals:
+      - reps: 1
+        distance_m: 100
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Focus: long strokes, hip rotation"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 20
+        note: "Same focus, hold the rhythm"
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 30
+        note: "Same. Count strokes per length, try to keep it consistent"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 20
+      - reps: 1
+        distance_m: 100
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy, mixed strokes, smooth out"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 0
+  has_threshold: null
+  min_continuous_swim_m: 300
+
+cues:
+  - "This is RECOVERY. If your HR climbs above 130, slow down."
+  - "Pick one technique cue (rotation, breathing pattern, catch) and focus on it the whole swim."
+  - "Don't push the pace even if you feel good — recovery is the point."
+
+success_criteria:
+  - "RPE ≤ 4 throughout"
+  - "Feel better at the end than at the start"
+  - "Stroke count stayed consistent through the pyramid"
+
+source: "Generic recovery template, common across triathlon coaching resources"
+tags: [recovery, easy, low_volume, beginner_friendly]
+created: "2026-05-22"
+last_modified: "2026-05-22"

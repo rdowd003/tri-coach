@@ -1,0 +1,94 @@
+id: swim_taper_sharpener_1200
+sport: swim
+name: "Taper sharpener — short and fast"
+version: 1
+
+focus: race_prep
+secondary_focus: []
+purpose: >
+  Taper week swim. Just enough work to feel sharp, not enough to add fatigue. Race-pace touches.
+
+phase_fit: [taper]
+phase_avoid: [base, build]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 35
+total_distance_m: 1200
+estimated_tss: 25
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "Mix"
+  - kind: main_set
+    name: "Race-pace touches"
+    criticality: required
+    distance_m: 600
+    intervals:
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: hard
+        rest_sec: 30
+        note: "Race pace — sharp"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Easy aerobic between"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: hard
+        rest_sec: 30
+        note: "Race pace — sharp"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 0
+  has_threshold: null
+  min_continuous_swim_m: 200
+
+cues:
+  - "Goal: feel fast, not feel tired."
+  - "If anything hurts, stop. The point is freshening up."
+
+success_criteria:
+  - "Felt sharper after than before"
+  - "No accumulated fatigue"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,52 @@
+id: run_brick_20_off_bike
+sport: run
+name: "Brick run — 20 min off bike"
+version: 1
+
+focus: race_prep
+secondary_focus: []
+purpose: >
+  Standalone brick run for race-day practice (paired with a bike workout earlier).
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: true
+
+duration_min: 20
+estimated_tss: 25
+
+steps:
+  - kind: main_set
+    name: "Race-pace run"
+    criticality: required
+    duration_sec: 1200
+    intervals:
+      - reps: 1
+        duration_sec: 1200
+        intensity: threshold
+        target:
+          type: pace_per_mile
+          value: "{threshold_pace} + 0:05"
+        note: "20 min at race pace. Off-the-bike legs."
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 10
+  has_threshold: threshold_pace
+
+cues:
+  - "This goes RIGHT AFTER a bike session, not on its own."
+  - "First 3-5 min feel awful. Push through."
+
+success_criteria:
+  - "Got to race pace within 5 min"
+  - "Held it to the end"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,109 @@
+id: swim_pull_set_2200
+sport: swim
+name: "Pull set — upper body emphasis"
+version: 1
+
+focus: endurance
+secondary_focus: [technique]
+purpose: >
+  Build upper-body endurance and stroke power. Useful for triathletes (legs are saved for bike/run).
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 50
+total_distance_m: 2200
+estimated_tss: 40
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "Mixed"
+  - kind: main_set
+    name: "Pull blocks"
+    criticality: required
+    distance_m: 1600
+    intervals:
+      - reps: 1
+        distance_m: 400
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Pull (with pull buoy). Long strokes."
+      - reps: 4
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 20
+        note: "Pull. CSS pace."
+      - reps: 1
+        distance_m: 400
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Pull. Same as opening 400."
+      - reps: 4
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 20
+        note: "Pull. CSS pace, last set."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy, no buoy"
+
+equipment_required: [pull_buoy]
+equipment_optional: [paddles]
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 2500
+  has_threshold: css_pace
+  min_continuous_swim_m: 400
+
+cues:
+  - "Pull buoy isolates upper body — focus on catch and pull mechanics."
+  - "Paddles optional if you have them, but not required."
+  - "Goal is fatiguing arms, not making it easier."
+
+success_criteria:
+  - "Arms felt worked at the end"
+  - "100s at CSS pace despite arm fatigue"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

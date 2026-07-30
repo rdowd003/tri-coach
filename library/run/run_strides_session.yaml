@@ -1,0 +1,71 @@
+id: run_strides_session
+sport: run
+name: "Easy + strides"
+version: 1
+
+focus: technique
+secondary_focus: [power]
+purpose: >
+  Easy run with strides. Maintains turnover and form without high stress.
+
+phase_fit: [base, build, peak, taper]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 35
+estimated_tss: 30
+
+steps:
+  - kind: warmup
+    name: "Easy"
+    criticality: required
+    duration_sec: 1500
+    intervals:
+      - reps: 1
+        duration_sec: 1500
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "25 min easy"
+  - kind: main_set
+    name: "Strides"
+    criticality: required
+    duration_sec: 480
+    intervals:
+      - reps: 6
+        duration_sec: 20
+        intensity: hard
+        rest_sec: 60
+        note: "20 sec strides at near-max speed, 60 sec walk/jog recovery. Form first."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 120
+    intervals:
+      - reps: 1
+        duration_sec: 120
+        intensity: easy
+        note: "Walk it out"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 5
+  has_threshold: threshold_pace
+
+cues:
+  - "Strides = fast but RELAXED. Tall posture, quick turnover, smooth arms."
+  - "Not all-out sprints. 90-95% effort, controlled."
+
+success_criteria:
+  - "All 6 strides felt smooth"
+  - "No tightness"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

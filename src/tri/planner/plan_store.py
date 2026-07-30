@@ -1,0 +1,342 @@
+"""Plan storage: persist WeekPlan -> planning.planned_sessions, read it back, reconcile status.
+
+The DB is the source of truth for plan state; markdown is a render. The UNIQUE
+(plan_id, day_date, time_of_day, sport) key makes save_plan an UPSERT so re-render/replan
+updates rows in place rather than spawning duplicates. Tracking columns (status,
+actual_activity_id, calendar_event_id) are preserved on conflict — a plain re-render must not
+clobber completion/sync data.
+
+Functions take an optional `session` so callers (and tests) can supply a transaction; when None
+they open their own db_session().
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Iterator, Optional
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from tri.db import db_session
+from tri.logging_setup import get_logger
+from tri.planner.ids import interpret_stored, slot_code
+from tri.planner.scheduler import PlannedSession, WeekPlan, session_key_for
+
+log = get_logger(__name__)
+
+# Garmin activity_type values that count as a strength session. Planned strength rows carry no
+# library workout_id, so they can't be matched by [plan:<id>] tag — they're matched by date+type.
+STRENGTH_ACTIVITY_TYPES = ("strength_training", "indoor_cardio")
+
+
+def plan_id_for(week_of: date) -> str:
+    """ISO-week plan id, e.g. '2026-W23'. Same prefix the renderer builds."""
+    iso_year, iso_week, _ = week_of.isocalendar()
+    return f"{iso_year}-W{iso_week:02d}"
+
+
+@dataclass
+class StoredSession:
+    """In-memory mirror of one planning.planned_sessions row."""
+
+    plan_id: str
+    day_date: date
+    day: str
+    time_of_day: str
+    sport: str
+    session_key: Optional[str] = None
+    short_id: Optional[str] = None
+    workout_id: Optional[str] = None
+    strength_class: Optional[str] = None
+    target_tss: Optional[float] = None
+    is_strength: bool = False
+    is_test: bool = False
+    is_race_sim: bool = False
+    is_rest: bool = False
+    note: Optional[str] = None
+    status: str = "planned"
+    varied: bool = False
+    actual_activity_id: Optional[str] = None
+    calendar_event_id: Optional[str] = None
+    created_by_run: Optional[int] = None
+    id: Optional[int] = None
+
+
+@contextmanager
+def _session_scope(session: Optional[Session]) -> Iterator[Session]:
+    """Yield the passed-in session (caller owns commit/rollback) or open a managed one."""
+    if session is not None:
+        yield session
+    else:
+        with db_session() as own:
+            yield own
+
+
+_UPSERT_SQL = text("""
+    INSERT INTO planning.planned_sessions (
+        plan_id, day_date, day, time_of_day, sport, session_key, short_id, workout_id,
+        strength_class, target_tss, is_strength, is_test, is_race_sim, is_rest, note,
+        created_by_run
+    ) VALUES (
+        :plan_id, :day_date, :day, :time_of_day, :sport, :session_key, :short_id, :workout_id,
+        :strength_class, :target_tss, :is_strength, :is_test, :is_race_sim, :is_rest, :note,
+        :created_by_run
+    )
+    ON CONFLICT (plan_id, day_date, time_of_day, sport) DO UPDATE SET
+        day            = EXCLUDED.day,
+        session_key    = EXCLUDED.session_key,
+        short_id       = EXCLUDED.short_id,
+        workout_id     = EXCLUDED.workout_id,
+        strength_class = EXCLUDED.strength_class,
+        target_tss     = EXCLUDED.target_tss,
+        is_strength    = EXCLUDED.is_strength,
+        is_test        = EXCLUDED.is_test,
+        is_race_sim    = EXCLUDED.is_race_sim,
+        is_rest        = EXCLUDED.is_rest,
+        note           = EXCLUDED.note,
+        updated_at     = now()
+    -- status, varied, actual_activity_id, calendar_event_id, created_by_run are intentionally
+    -- NOT touched here so a re-render of an unchanged session keeps its tracking/provenance data.
+""")
+
+
+def save_plan(plan: WeekPlan, session: Optional[Session] = None,
+              created_by_run: Optional[int] = None) -> None:
+    """UPSERT every session in `plan` under its ISO-week plan_id.
+
+    Preserves status / varied / actual_activity_id / calendar_event_id / created_by_run on
+    conflict. `created_by_run` links newly-inserted rows to the plan_runs row for this refresh.
+    """
+    pid = plan_id_for(plan.week_of)
+    rows = [_session_to_params(pid, s, created_by_run) for s in plan.sessions]
+    with _session_scope(session) as sess:
+        for params in rows:
+            sess.execute(_UPSERT_SQL, params)
+    log.info("Saved %d sessions for plan %s", len(rows), pid)
+
+
+def _session_to_params(plan_id: str, s: PlannedSession, created_by_run: Optional[int] = None) -> dict:
+    return {
+        "plan_id": plan_id,
+        "day_date": s.day_date,
+        "day": s.day,
+        "time_of_day": s.time_of_day,
+        "sport": s.sport,
+        "session_key": session_key_for(plan_id, s),
+        "short_id": slot_code(plan_id, s.day, s.sport),
+        "workout_id": s.workout.id if s.workout else None,
+        "strength_class": s.strength_class,
+        "target_tss": s.workout.estimated_tss if s.workout else None,
+        "is_strength": s.is_strength,
+        "is_test": s.is_test,
+        "is_race_sim": s.is_race_sim,
+        "is_rest": s.is_rest,
+        "note": s.note,
+        "created_by_run": created_by_run,
+    }
+
+
+def load_plan(plan_id: str, session: Optional[Session] = None) -> list[StoredSession]:
+    """Read back all sessions for a plan_id, ordered by date then time_of_day."""
+    sql = text("""
+        SELECT id, plan_id, day_date, day, time_of_day, sport, session_key, short_id, workout_id,
+               strength_class, target_tss, is_strength, is_test, is_race_sim, is_rest, note,
+               status, varied, actual_activity_id, calendar_event_id, created_by_run
+        FROM planning.planned_sessions
+        WHERE plan_id = :plan_id
+        ORDER BY day_date, time_of_day
+    """)
+    with _session_scope(session) as sess:
+        rows = sess.execute(sql, {"plan_id": plan_id}).mappings().all()
+    return [_row_to_stored(r) for r in rows]
+
+
+def _row_to_stored(r) -> StoredSession:
+    tss = r["target_tss"]
+    return StoredSession(
+        id=r["id"],
+        plan_id=r["plan_id"],
+        day_date=r["day_date"],
+        day=r["day"],
+        time_of_day=r["time_of_day"],
+        sport=r["sport"],
+        session_key=r["session_key"],
+        short_id=r["short_id"],
+        workout_id=r["workout_id"],
+        strength_class=r["strength_class"],
+        target_tss=float(tss) if isinstance(tss, Decimal) else tss,
+        is_strength=r["is_strength"],
+        is_test=r["is_test"],
+        is_race_sim=r["is_race_sim"],
+        is_rest=r["is_rest"],
+        note=r["note"],
+        status=r["status"],
+        varied=r["varied"],
+        actual_activity_id=r["actual_activity_id"],
+        calendar_event_id=r["calendar_event_id"],
+        created_by_run=r["created_by_run"],
+    )
+
+
+def log_run(command: str, plan_id: Optional[str], as_of: Optional[date],
+            params: Optional[dict], sessions_written: Optional[int],
+            summary: Optional[str] = None, session: Optional[Session] = None) -> int:
+    """Record one plan/replan invocation in planning.plan_runs; return its id.
+
+    The returned id is passed to save_plan(created_by_run=...) so each session it writes is
+    traceable back to the refresh that produced it. Best-effort: callers that hit a DB error
+    should carry on (the plan itself is the important artifact), same as the rest of plan_store.
+    """
+    import json
+    row = None
+    with _session_scope(session) as sess:
+        row = sess.execute(text("""
+            INSERT INTO planning.plan_runs (command, plan_id, as_of, params, sessions_written, summary)
+            VALUES (:command, :plan_id, :as_of, CAST(:params AS JSONB), :sessions_written, :summary)
+            RETURNING id
+        """), {
+            "command": command,
+            "plan_id": plan_id,
+            "as_of": as_of,
+            "params": json.dumps(params) if params is not None else None,
+            "sessions_written": sessions_written,
+            "summary": summary,
+        }).scalar_one()
+    return int(row)
+
+
+def update_calendar_event_ids(
+    updates: dict[int, Optional[str]], session: Optional[Session] = None
+) -> None:
+    """Persist calendar_event_id per planned_sessions.id (None clears it for a deleted event)."""
+    if not updates:
+        return
+    with _session_scope(session) as sess:
+        for row_id, event_id in updates.items():
+            sess.execute(text("""
+                UPDATE planning.planned_sessions
+                SET calendar_event_id = :event_id, updated_at = now()
+                WHERE id = :id
+            """), {"event_id": event_id, "id": row_id})
+
+
+def mark_moved(session_ids, session: Optional[Session] = None) -> None:
+    """Flag stored rows as 'moved' (their session was relocated by a replan)."""
+    ids = [i for i in session_ids if i is not None]
+    if not ids:
+        return
+    with _session_scope(session) as sess:
+        sess.execute(text("""
+            UPDATE planning.planned_sessions
+            SET status = 'moved', updated_at = now()
+            WHERE id = ANY(:ids)
+        """), {"ids": ids})
+
+
+def reconcile_status(plan_id: str, as_of: date, session: Optional[Session] = None) -> None:
+    """Mark past 'planned' sessions completed/skipped from what's actually in raw.activities.
+
+    Only touches sessions with day_date < as_of and status='planned':
+      - workout-backed (swim/bike/run/brick): completed if an activity on that date carries
+        this slot's id tag — [id:p<code>] or [id:pv<code>] where code == short_id, or a legacy
+        [plan:] tag matching the session key / library workout id. An [id:pv...] tag also flags
+        the session 'varied' (did the session, workout deviated). A [custom] tag marks an
+        intentional off-plan activity and does NOT complete a planned slot — so swapping in an
+        unrelated activity leaves the planned session honestly 'skipped'.
+      - strength: completed if any activity on that date is a strength type (date+type match,
+        no tag needed).
+      - rest: completed once the date has passed (the "plan" was to do nothing).
+    """
+    with _session_scope(session) as sess:
+        pending = sess.execute(text("""
+            SELECT id, day_date, sport, short_id, session_key, workout_id, is_rest, is_strength
+            FROM planning.planned_sessions
+            WHERE plan_id = :plan_id AND status = 'planned' AND day_date < :as_of
+            ORDER BY day_date, time_of_day
+        """), {"plan_id": plan_id, "as_of": as_of}).mappings().all()
+
+        # Track activities already claimed by an earlier session on the same day so two planned
+        # sessions don't both grab the same activity.
+        claimed: set[str] = set()
+
+        for row in pending:
+            if row["is_rest"]:
+                _set_status(sess, row["id"], "completed", None)
+                continue
+
+            if row["is_strength"]:
+                act_id = _find_strength_activity(sess, row["day_date"], claimed)
+                varied = False
+            else:
+                act_id, varied = _find_matching_activity(
+                    sess, row["day_date"], row["short_id"], row["session_key"],
+                    row["workout_id"], claimed
+                )
+
+            if act_id is not None:
+                claimed.add(act_id)
+                _set_status(sess, row["id"], "completed", act_id, varied)
+            else:
+                _set_status(sess, row["id"], "skipped", None)
+
+
+def _set_status(sess: Session, row_id: int, status: str, activity_id: Optional[str],
+                varied: bool = False) -> None:
+    sess.execute(text("""
+        UPDATE planning.planned_sessions
+        SET status = :status, actual_activity_id = :activity_id, varied = :varied, updated_at = now()
+        WHERE id = :id
+    """), {"status": status, "activity_id": activity_id, "varied": varied, "id": row_id})
+
+
+def _find_matching_activity(
+    sess: Session, day: date, short_id: Optional[str], session_key: Optional[str],
+    workout_id: Optional[str], claimed: set[str]
+) -> tuple[Optional[str], bool]:
+    """Return (activity_id, varied) of an activity on `day` whose tag identifies this slot.
+
+    A tag identifies the slot when it is:
+      - an [id:p<code>] / [id:pv<code>] tag whose code equals this slot's short_id — the current
+        form; pv additionally means the workout was varied;
+      - a legacy [plan:<key>] tag matching the session key or library workout_id.
+    A [custom] tag is intentional off-plan and never completes a planned slot. Returns
+    (None, False) when nothing matches.
+    """
+    legacy_keys = {t for t in (session_key, workout_id) if t is not None}
+    rows = sess.execute(text("""
+        SELECT activity_id, planned_workout_id
+        FROM raw.activities
+        WHERE DATE(start_time_local) = :day AND planned_workout_id IS NOT NULL
+        ORDER BY start_time_local
+    """), {"day": day}).mappings().all()
+    for r in rows:
+        aid = str(r["activity_id"])
+        if aid in claimed:
+            continue
+        parsed = interpret_stored(r["planned_workout_id"])
+        if parsed is None or parsed.kind == "custom":
+            continue
+        if parsed.kind in ("planned", "variant") and short_id and parsed.code == short_id:
+            return aid, parsed.varied
+        if parsed.kind == "legacy" and parsed.legacy_key in legacy_keys:
+            return aid, False
+    return None, False
+
+
+def _find_strength_activity(sess: Session, day: date, claimed: set[str]) -> Optional[str]:
+    """Return the activity_id of a strength-type activity on `day` (date+type match)."""
+    rows = sess.execute(text("""
+        SELECT activity_id
+        FROM raw.activities
+        WHERE DATE(start_time_local) = :day AND activity_type = ANY(:types)
+        ORDER BY start_time_local
+    """), {"day": day, "types": list(STRENGTH_ACTIVITY_TYPES)}).mappings().all()
+    for r in rows:
+        aid = str(r["activity_id"])
+        if aid not in claimed:
+            return aid
+    return None

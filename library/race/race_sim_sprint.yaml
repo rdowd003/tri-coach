@@ -1,0 +1,131 @@
+id: race_sim_sprint
+sport: brick
+name: "Sprint triathlon race simulation"
+version: 1
+
+focus: race_prep
+secondary_focus: [pacing, race]
+purpose: >
+  Full sprint-distance race simulation: 750m swim → 20km bike → 5km run. Sequential,
+  in that order, at projected race effort. The most realistic race-day preparation possible
+  given pool / trainer / outdoor logistics. Transitions are NOT prescribed times — handle them
+  as logistics allow (pool exit, change, etc.). The point is the three efforts in sequence,
+  not nailing T1/T2 times.
+
+phase_fit: [peak, build]
+phase_avoid: [base, taper, race_week]
+time_of_week_preference: weekend
+brick_compatible: true
+
+duration_min: 120
+estimated_tss: 110
+
+is_race_sim: true
+
+steps:
+  - kind: warmup
+    name: "Pre-swim warmup"
+    criticality: required
+    duration_min: 10
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        note: "Dryland: shoulder circles, hip openers, light dynamic stretch. Then 200m easy swim with 4x25 build into the main set."
+
+  - kind: main_set
+    name: "Segment 1 — Swim 750m"
+    criticality: required
+    distance_m: 750
+    intervals:
+      - reps: 1
+        distance_m: 750
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 5
+        note: "Continuous 750m at projected race pace. NO break sets — go straight through. Start fast (race chaos), settle into rhythm by 200m. RECORD TIME."
+
+  - kind: transition
+    name: "T1 — pool to bike"
+    criticality: recommended
+    intervals:
+      - reps: 1
+        intensity: easy
+        note: "Real-world logistics. Exit pool, change, get to bike/trainer. Don't rush this and don't time it — it varies by venue. The clock keeps running mentally but the workout's quality comes from the three efforts, not transition speed."
+
+  - kind: secondary_set
+    name: "Segment 2 — Bike 20km"
+    criticality: required
+    duration_min: 45
+    intervals:
+      - reps: 1
+        duration_sec: 2700
+        intensity: threshold
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.92"
+          tolerance_w: 10
+        note: "20km at ~92% FTP (sprint-tri target). On trainer: set to ERG mode if you want — your call. Outdoor: pick a flat 20km loop. Legs will feel heavy off the swim — that's the point. Average power across the full 20km is the number that matters."
+
+  - kind: transition
+    name: "T2 — bike to run"
+    criticality: recommended
+    intervals:
+      - reps: 1
+        intensity: easy
+        note: "Off bike, change shoes, head out for the run. Again — not timed. But practice the change quickly so the first 400m of the run feels like a real T2."
+
+  - kind: brick_run
+    name: "Segment 3 — Run 5km"
+    criticality: required
+    distance_m: 5000
+    intervals:
+      - reps: 1
+        distance_m: 5000
+        intensity: hard
+        target:
+          type: pace_per_mile
+          value: "{threshold_run_pace_mi}"
+          tolerance_sec: 10
+        note: "5km at goal race pace. Legs will be brick-heavy for the first 800m — push through. This segment tells you everything about your race-day fitness. RECORD TIME and avg pace."
+
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    duration_min: 10
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        note: "Easy walk + stretch. You'll be cooked. Refuel within 30 min."
+
+equipment_required: [power_meter, trainer]
+equipment_optional: []
+location: [pool, trainer, outdoor]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 4000
+  recent_bike_volume_hours_per_week: 3
+  recent_run_volume_miles_per_week: 10
+  has_threshold: ftp_w
+
+cues:
+  - "This is a SIMULATION, not a race. Goal: practice pacing, fueling, gear transitions. Not to PR."
+  - "Fuel like race day: practice your nutrition strategy (gel timing, sips on bike, etc.)."
+  - "Brick legs are real — the first km of the 5K will feel awful. Trust your training."
+  - "Compare swim + bike + run times to your goal race time. The gap tells you what to work on in the final weeks."
+  - "If you bonk badly, that's data too — likely a fueling or pacing issue to fix before the actual race."
+
+success_criteria:
+  - "Completed all three segments without stopping mid-segment"
+  - "Bike avg power within 10W of target"
+  - "Run avg pace within 15 sec/mile of goal pace"
+  - "Total combined time (swim + bike + run, ignoring transitions) is a realistic predictor of your race time"
+
+source: "Standard sprint-tri brick simulation, adapted for solo pool/trainer/outdoor logistics"
+tags: [race_sim, brick, sprint_distance]
+created: 2026-05-25
+last_modified: 2026-05-25

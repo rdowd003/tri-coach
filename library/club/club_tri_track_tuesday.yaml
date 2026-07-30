@@ -1,0 +1,74 @@
+id: club_tri_track_tuesday
+sport: run
+name: "Tri Club track — Tuesday 6 AM"
+version: 1
+
+focus: vo2
+secondary_focus: [threshold]
+purpose: >
+  Tri Club track session. High-quality interval work. Conflicts with Tuesday upper-body gym — only suggested when a hard run is the highest-leverage session of the week.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: tuesday
+brick_compatible: false
+
+duration_min: 60
+estimated_tss: 75
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "15 min easy"
+  - kind: main_set
+    name: "Track intervals"
+    criticality: required
+    duration_sec: 2100
+    intervals:
+      - reps: 1
+        duration_sec: 2100
+        intensity: hard
+        note: "Group-led intervals. Typically 4-8 reps of 400-1200m at threshold to VO2 pace, varies by week."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [track]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 12
+  has_threshold: threshold_pace
+
+cues:
+  - "6 AM is early. Only worth it if this is the week's hardest run session."
+  - "Cost: skips Tuesday upper-body gym (move to Wednesday full-body)."
+  - "Planner will flag the tradeoff before suggesting."
+
+success_criteria:
+  - "Attended"
+  - "Hit prescribed intervals or close to them"
+
+source: "Generic triathlon coaching template"
+tags: [club, placeholder, tuesday, conflicts_strength, high_cost]
+created: 2026-05-22
+last_modified: 2026-05-22

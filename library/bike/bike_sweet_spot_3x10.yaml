@@ -1,0 +1,77 @@
+id: bike_sweet_spot_3x10
+sport: bike
+name: "Sweet spot — 3×10 min"
+version: 1
+
+focus: threshold
+secondary_focus: [endurance]
+purpose: >
+  Build sustainable power just below threshold. Sweet spot is 88-94% FTP. Lower stress than threshold, higher than Z2.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 60
+estimated_tss: 65
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Easy ramp"
+  - kind: main_set
+    name: "Sweet spot intervals"
+    criticality: required
+    duration_sec: 2400
+    intervals:
+      - reps: 3
+        duration_sec: 600
+        intensity: threshold
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.90"
+        rest_sec: 300
+        note: "Hold 88-92% FTP. Cadence 90+. 5 min easy between."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 2
+  has_threshold: ftp
+
+cues:
+  - "Sweet spot is the most efficient FTP-building zone."
+  - "Cadence 90+. If you're grinding at 70rpm, gear down."
+
+success_criteria:
+  - "All 3 intervals within 5W of target"
+  - "Final interval not worst"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,586 @@
+"""Scheduler: take WeeklyTargets + athlete config + library, produce a concrete week of workouts.
+
+Slots are assigned by day. Hard constraints (school evenings, gym slots) are respected.
+Quality sessions go midweek; long sessions go weekend; tests get spread out.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Optional
+
+from tri.library.schema import Workout
+from tri.library.selector import SelectionCriteria, select_workout
+from tri.logging_setup import get_logger
+from tri.planner.periodizer import WeeklyTargets
+
+log = get_logger(__name__)
+
+
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+@dataclass
+class PlannedSession:
+    day: str
+    day_date: date
+    time_of_day: str       # "am" | "pm"
+    sport: str
+    workout: Optional[Workout] = None
+    is_strength: bool = False
+    strength_class: Optional[str] = None
+    is_test: bool = False
+    is_race_sim: bool = False
+    note: Optional[str] = None
+    is_rest: bool = False
+
+
+@dataclass
+class WeekPlan:
+    week_of: date           # Monday of the week
+    targets: WeeklyTargets
+    sessions: list[PlannedSession] = field(default_factory=list)
+    rejected_reasons: list[str] = field(default_factory=list)
+
+
+def _monday_of(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def _day_date(monday: date, day_name: str) -> date:
+    return monday + timedelta(days=DAYS.index(day_name))
+
+
+# Preference order for relocating a rest day off a day the owner took off: light/aerobic days
+# first, strength days (Tue/Thu) last since they're already committed.
+_REST_RELOCATE_ORDER = ["monday", "friday", "wednesday", "saturday", "sunday", "tuesday", "thursday"]
+
+
+def _relocate_rest_day(
+    original_rest: str, free_set: set[str], available_set: Optional[set[str]]
+) -> Optional[str]:
+    """Pick a day to host rest when the configured rest day was freed for training.
+
+    Chosen up front (before placement) so the day can be reserved. Eligible = not the original
+    rest day, not a day off (free), not a reserved strength day (Tue/Thu), and — when availability
+    is constrained — actually available. Returns None if no day qualifies (week carries no rest).
+    """
+    for d in _REST_RELOCATE_ORDER:
+        if d == original_rest or d in free_set or d in ("tuesday", "thursday"):
+            continue
+        if available_set is not None and d not in available_set:
+            continue
+        return d
+    return None
+
+
+def session_slug(session: "PlannedSession") -> str:
+    """The '{day}-{sport}' slug (or '{day}-strength' for strength) used as a session's
+    markdown filename stem and as the tail of its stable session key."""
+    if session.is_strength:
+        return f"{session.day}-strength"
+    return f"{session.day}-{session.sport}"
+
+
+def session_key_for(plan_id: str, session: "PlannedSession") -> str:
+    """Stable slot identifier: '<plan_id>-<slug>', lowercased.
+
+    This ties a logged activity to the *slot* it belongs to — Wednesday's swim — rather
+    than to the specific workout that was prescribed. It matches the day file's stem and is
+    what goes in the [plan:...] tag, so completion survives deviating from the prescription
+    or re-rendering the plan with a different workout in that slot.
+    """
+    return f"{plan_id}-{session_slug(session)}".lower()
+
+
+def _pick_test_for_sport(
+    tests: list[Workout],
+    sport: str,
+    variant: str,
+) -> Optional[Workout]:
+    """Pick a test workout for a given sport that matches the variant.
+
+    Selection logic:
+      1. Filter to sport.
+      2. Prefer workouts whose test_variant exactly matches the requested variant.
+      3. If none, accept workouts tagged test_variant: both.
+      4. If none, fall back to any test for this sport (back-compat).
+      5. Among the chosen pool, prefer workouts whose `has_threshold` is null (i.e. they
+         PRODUCE a threshold, marking them as primary protocol tests rather than benchmarks).
+      6. Final tiebreak: lowest TSS (faster recovery).
+    """
+    sport_tests = [w for w in tests if w.sport == sport]
+    if not sport_tests:
+        return None
+
+    exact = [w for w in sport_tests if (w.test_variant or "") == variant]
+    both = [w for w in sport_tests if (w.test_variant or "") == "both"]
+
+    if exact:
+        candidates = exact
+    elif both:
+        candidates = both
+    else:
+        candidates = sport_tests
+
+    # Prefer "primary" tests (the ones that establish thresholds) over benchmarks
+    primary = [
+        w for w in candidates
+        if getattr(w.prerequisites, "has_threshold", "missing") is None
+    ]
+    if primary:
+        candidates = primary
+
+    # Prefer pure tests (no secondary_focus) over hybrid benchmarks
+    # (e.g. the swim baseline 1000 has secondary_focus=[endurance] — that's a
+    # benchmark, not a threshold protocol)
+    pure = [w for w in candidates if not w.secondary_focus]
+    if pure:
+        candidates = pure
+
+    # Tiebreak: lowest TSS
+    return min(candidates, key=lambda w: w.estimated_tss)
+
+
+def build_week(
+    today: date,
+    targets: WeeklyTargets,
+    library: list[Workout],
+    athlete_config: dict,
+    recent_volume: dict,
+    *,
+    as_of: date | None = None,
+    locked_sessions: list[PlannedSession] | None = None,
+    available_days: list[str] | None = None,
+    free_days: list[str] | None = None,
+) -> WeekPlan:
+    """Build a concrete week plan.
+
+    Replan params (all default-None, so existing callers are unaffected):
+      as_of            — first day still open to (re)planning; nothing is placed before it.
+      locked_sessions  — already-done/anchored sessions; seeded in place, never moved, and their
+                         duration counts against the remaining per-sport budget.
+      available_days   — subset of DAYS open from as_of onward; intersected with the reserved-day
+                         guards (Tue/Thu strength, recovery-day rest).
+      free_days        — days off the owner wants to lean into ([free] calendar tag / --off /
+                         replan --free): rest never lands here, and the long session prefers one.
+                         If the configured recovery day is free, rest relocates to a lighter day.
+    """
+    monday = _monday_of(today)
+    plan = WeekPlan(week_of=monday, targets=targets)
+
+    # --- Replan scaffolding (no-ops on a normal full-week build) ---
+    as_of = max(as_of, monday) if as_of else monday
+    locked_sessions = locked_sessions or []
+    available_set = set(available_days) if available_days is not None else None
+    free_set = set(free_days) if free_days else set()
+    plan.sessions.extend(locked_sessions)
+
+    # Decide the rest day up front so it can be reserved (kept out of placement) — otherwise a
+    # freed recovery day plus the same weekly volume can fill all seven days and leave no rest.
+    _sched_cfg = athlete_config.get("schedule", {}) or {}
+    _rest_day = _sched_cfg.get("recovery_day") or "friday"
+    # The recovery day is "freed" when flagged [free]/--off, or (legacy replan --free) when it's
+    # explicitly in the available set. A freed rest day becomes trainable; rest relocates.
+    _rest_freed = (_rest_day in free_set) or (available_set is not None and _rest_day in available_set)
+    effective_rest = _relocate_rest_day(_rest_day, free_set, available_set) if _rest_freed else _rest_day
+
+    def _placeable(day: str) -> bool:
+        """A NEW session may go on this day: it's on/after as_of, not blocked by availability, and
+        not the day reserved for rest."""
+        if day == effective_rest:
+            return False
+        if _day_date(monday, day) < as_of:
+            return False
+        if available_set is not None and day not in available_set:
+            return False
+        return True
+
+    def _day_taken(day: str) -> bool:
+        return any(s.day == day for s in plan.sessions)
+
+    def _drop_unplaceable() -> None:
+        """Replan filter: keep locked anchors; drop fresh sessions before as_of, on blocked days,
+        or duplicating a locked day. Rest days are exempt from the availability check (a rest day
+        is intentional, not 'unavailable'). No-op on a normal full-week build."""
+        if not locked_sessions and as_of <= monday and available_set is None:
+            return
+        locked_ids = {id(s) for s in locked_sessions}
+        locked_list = [s for s in plan.sessions if id(s) in locked_ids]
+        fresh = [s for s in plan.sessions if id(s) not in locked_ids]
+        taken_days = {s.day for s in locked_list}
+        kept = list(locked_list)
+        for s in fresh:
+            if s.day in taken_days:
+                continue  # a locked anchor already owns this day
+            if _day_date(monday, s.day) < as_of:
+                continue  # before the replan window
+            if available_set is not None and not s.is_rest and s.day not in available_set:
+                continue  # day blocked by availability
+            kept.append(s)
+            taken_days.add(s.day)
+        plan.sessions[:] = kept
+
+    # Athlete constraints
+    strength_prefs = athlete_config.get("strength", {})
+    preferred_strength = strength_prefs.get("preferred_days", [])
+    club_workouts = athlete_config.get("club_workouts", [])
+    equipment = athlete_config.get("equipment", {}).get("available", [])
+
+    # === RACE-SIM WEEK SPECIAL CASE (takes priority over everything else) ===
+    if targets.is_race_sim_week:
+        race_sim = next((w for w in library if w.is_race_sim), None)
+        if race_sim is None:
+            # Fallback: look for race_prep brick
+            race_sim = next(
+                (w for w in library if w.focus == "race_prep" and w.sport == "brick"),
+                None,
+            )
+        if race_sim is None:
+            log.error("Race-sim week requested but no race_sim workout in library")
+            return plan
+
+        # Saturday is preferred for the race sim
+        sim_day = "saturday"
+        plan.sessions.append(PlannedSession(
+            day=sim_day,
+            day_date=_day_date(monday, sim_day),
+            time_of_day="am",
+            sport="brick",
+            workout=race_sim,
+            is_race_sim=True,
+            note=f"RACE SIMULATION: {race_sim.name}",
+        ))
+
+        # Strength: keep Tuesday morning only (Thursday too close to Saturday sim)
+        if preferred_strength:
+            tue = next((p for p in preferred_strength if p.get("day") == "tuesday"), None)
+            if tue:
+                plan.sessions.append(PlannedSession(
+                    day="tuesday",
+                    day_date=_day_date(monday, "tuesday"),
+                    time_of_day=tue.get("time", "am"),
+                    sport="strength",
+                    is_strength=True,
+                    strength_class=tue.get("class", "full_body"),
+                    note=f"Group strength class: {tue.get('class', 'full_body')} (light — race sim Saturday)",
+                ))
+
+        # Monday: easy swim recovery (or technique/drill set)
+        easy_swim = select_workout(library, SelectionCriteria(
+            sport="swim", focus="technique", duration_min=40,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        )) or select_workout(library, SelectionCriteria(
+            sport="swim", focus="recovery", duration_min=40,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        )) or select_workout(library, SelectionCriteria(
+            sport="swim", focus="endurance", duration_min=40,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        ))
+        if easy_swim:
+            plan.sessions.append(PlannedSession(
+                day="monday", day_date=_day_date(monday, "monday"),
+                time_of_day="am", sport="swim", workout=easy_swim,
+                note="Light swim — race sim Saturday",
+            ))
+
+        # Wednesday: short bike opener (race-pace touches, low volume)
+        bike_opener = select_workout(library, SelectionCriteria(
+            sport="bike", focus="tempo", duration_min=45, phase="peak",
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+            available_equipment=equipment,
+        )) or select_workout(library, SelectionCriteria(
+            sport="bike", focus="endurance", duration_min=45,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+            available_equipment=equipment,
+        ))
+        if bike_opener:
+            plan.sessions.append(PlannedSession(
+                day="wednesday", day_date=_day_date(monday, "wednesday"),
+                time_of_day="pm", sport="bike", workout=bike_opener,
+                note="Short opener — keep it short, you need fresh legs Saturday",
+            ))
+
+        # Thursday: short easy run (shake-out) — skip gym this day
+        easy_run = select_workout(library, SelectionCriteria(
+            sport="run", focus="endurance", duration_min=30,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        )) or select_workout(library, SelectionCriteria(
+            sport="run", focus="recovery", duration_min=30,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        ))
+        if easy_run:
+            plan.sessions.append(PlannedSession(
+                day="thursday", day_date=_day_date(monday, "thursday"),
+                time_of_day="am", sport="run", workout=easy_run,
+                note="Easy shake-out — gym skipped this week",
+            ))
+
+        # Friday: MANDATORY REST
+        plan.sessions.append(PlannedSession(
+            day="friday", day_date=_day_date(monday, "friday"),
+            time_of_day="all_day", sport="rest", is_rest=True,
+            note="REST. Mandatory before tomorrow's race sim. Walk, stretch, hydrate, prep gear/nutrition.",
+        ))
+
+        # Sunday: optional recovery spin or walk
+        recovery = select_workout(library, SelectionCriteria(
+            sport="bike", focus="recovery", duration_min=45,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+            available_equipment=equipment,
+        )) or select_workout(library, SelectionCriteria(
+            sport="bike", focus="endurance", duration_min=45,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+            available_equipment=equipment,
+        ))
+        if recovery:
+            plan.sessions.append(PlannedSession(
+                day="sunday", day_date=_day_date(monday, "sunday"),
+                time_of_day="am", sport="bike", workout=recovery,
+                note="Recovery spin — flush the legs from yesterday. Optional; replace with a walk if needed.",
+            ))
+
+        _drop_unplaceable()
+        plan.sessions.sort(key=lambda s: (DAYS.index(s.day), s.time_of_day))
+        return plan
+
+    # === 1. STRENGTH SLOTS (default, may be displaced by higher-priority sessions later) ===
+    strength_days = []
+    strength_rules = strength_prefs.get("rules", {})
+    phase_overrides = strength_rules.get("phase_overrides", {})
+    current_phase_override = phase_overrides.get(targets.phase, {})
+    max_strength = current_phase_override.get(
+        "max_per_week",
+        strength_rules.get("max_per_week", 2),
+    )
+
+    if not targets.is_testing_week and max_strength > 0:
+        for pref in preferred_strength[:max_strength]:
+            day = pref["day"]
+            plan.sessions.append(PlannedSession(
+                day=day,
+                day_date=_day_date(monday, day),
+                time_of_day=pref.get("time", "am"),
+                sport="strength",
+                is_strength=True,
+                strength_class=pref.get("class", "full_body"),
+                note=f"Group strength class: {pref.get('class', 'full_body')}",
+            ))
+            strength_days.append(day)
+
+    # === 2. CLUB PLACEHOLDERS ===
+    # If a club workout is preferred and not already conflicting with strength, schedule it
+    for club in club_workouts:
+        if not club.get("preferred", False):
+            continue
+        if club.get("day") in strength_days:
+            continue
+        # Find the matching club workout in library
+        club_w = next((w for w in library if w.id == f"club_{club.get('id', '').replace('club_', '')}" or w.id == club.get("id")), None)
+        # Try matching by name too
+        if club_w is None:
+            club_w = next((w for w in library if w.is_club_placeholder and w.sport == club.get("sport")), None)
+        if club_w:
+            plan.sessions.append(PlannedSession(
+                day=club["day"],
+                day_date=_day_date(monday, club["day"]),
+                time_of_day=club.get("time", "morning"),
+                sport=club["sport"],
+                workout=club_w,
+                note=f"Club workout: {club['name']}",
+            ))
+
+    # === 3. TESTING WEEK SPECIAL CASE ===
+    if targets.is_testing_week:
+        tests = [w for w in library if w.is_test or w.focus == "test"]
+        variant = targets.test_variant or "short"
+        test_slots = [
+            ("monday",    "pm", "run"),
+            ("wednesday", "pm", "swim"),
+            ("friday",    "pm", "bike"),
+        ]
+        for day, tod, sport in test_slots:
+            test_w = _pick_test_for_sport(tests, sport, variant)
+            if test_w and day not in [s.day for s in plan.sessions]:
+                plan.sessions.append(PlannedSession(
+                    day=day, day_date=_day_date(monday, day), time_of_day=tod,
+                    sport=sport, workout=test_w, is_test=True,
+                    note=f"Threshold test ({variant}): {test_w.name}",
+                ))
+        # Add easy aerobic sessions on saturday + sunday
+        easy_run = select_workout(library, SelectionCriteria(
+            sport="run", focus="endurance", duration_min=45,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        ))
+        long_bike = select_workout(library, SelectionCriteria(
+            sport="bike", focus="endurance", duration_min=90,
+            duration_tolerance_pct=0.50, recent_volume=recent_volume,
+        ))
+        if easy_run and "saturday" not in [s.day for s in plan.sessions]:
+            plan.sessions.append(PlannedSession(
+                day="saturday", day_date=_day_date(monday, "saturday"),
+                time_of_day="am", sport="run", workout=easy_run,
+                note="Easy aerobic between tests",
+            ))
+        if long_bike and "sunday" not in [s.day for s in plan.sessions]:
+            plan.sessions.append(PlannedSession(
+                day="sunday", day_date=_day_date(monday, "sunday"),
+                time_of_day="am", sport="bike", workout=long_bike,
+                note="Easy aerobic between tests",
+            ))
+        _drop_unplaceable()
+        plan.sessions.sort(key=lambda s: (DAYS.index(s.day), s.time_of_day))
+        return plan
+
+    # === 4. NORMAL WEEK: fill in quality + endurance sessions ===
+    used_workout_ids: set[str] = set()
+    used_days: set[str] = set(s.day for s in plan.sessions)
+
+    # Recovery/rest day was decided up front (effective_rest) and is reserved via _placeable.
+    # Keep it out of the fill pool too.
+    if available_set is not None:
+        day_pool = [d for d in DAYS if d in available_set and d != effective_rest]
+    else:
+        day_pool = [d for d in DAYS if d != effective_rest]
+
+    # Per-sport plan: how much time, how many sessions
+    sport_hours = targets.sport_hours
+    # Estimate: average session ~40-60 min, so num_sessions ~= hours * 60 / 50
+    sessions_per_sport = {
+        sport: max(1, round(h * 60 / 50))
+        for sport, h in sport_hours.items()
+    }
+
+    # Quality sessions: spread across midweek. Wednesday is the prime quality day.
+    # Slot order: swim quality midweek, bike quality earlier or different day, run quality near end.
+    quality_plan = []
+    if targets.quality_session_count >= 1:
+        quality_plan.append(("swim", "threshold", "wednesday", "pm"))
+    if targets.quality_session_count >= 2:
+        quality_plan.append(("bike", "threshold", "monday", "pm"))
+    if targets.quality_session_count >= 3:
+        quality_plan.append(("run", "tempo", "thursday", "pm"))
+
+    for sport, focus, day, tod in quality_plan:
+        # If chosen day already has same-sport session, or is closed to (re)planning, try alternatives
+        if any(s.day == day and s.sport == sport for s in plan.sessions) or not _placeable(day):
+            for alt in ["monday", "wednesday", "thursday"]:
+                if (alt != "tuesday" and _placeable(alt)
+                        and not any(s.day == alt and s.sport == sport for s in plan.sessions)):
+                    day = alt
+                    break
+        if not _placeable(day):
+            continue
+
+        # Pick workout, requiring quality focus
+        chosen = None
+        for tol in (0.40, 0.70, 1.0):
+            chosen = select_workout(library, SelectionCriteria(
+                sport=sport, focus=focus, duration_min=45, phase=targets.phase,
+                day_of_week=day, exclude_ids=list(used_workout_ids), recent_volume=recent_volume,
+                available_equipment=equipment, duration_tolerance_pct=tol,
+                require_threshold_focus=True,
+            ))
+            if chosen:
+                break
+        if chosen:
+            plan.sessions.append(PlannedSession(
+                day=day, day_date=_day_date(monday, day), time_of_day=tod,
+                sport=sport, workout=chosen,
+            ))
+            used_workout_ids.add(chosen.id)
+            used_days.add(day)
+
+    # Long session (sport-dependent)
+    long_day = _sched_cfg.get("long_session_day") or "sunday"
+    # Lean into a day off: if a free day is open for a fresh session, host the long session there.
+    free_long = next((d for d in DAYS if d in free_set and _placeable(d) and d not in used_days), None)
+    if free_long:
+        long_day = free_long
+    long_sport = "bike" if targets.phase in ("base", "build") else "run"
+    long_focus = "long" if long_sport == "run" else "endurance"
+    if long_day not in used_days and _placeable(long_day):
+        chosen = None
+        for tol in (0.40, 0.70, 1.0):
+            chosen = select_workout(library, SelectionCriteria(
+                sport=long_sport, focus=long_focus,
+                duration_min=90 if long_sport == "bike" else 60,
+                phase=targets.phase, day_of_week=long_day,
+                exclude_ids=list(used_workout_ids), recent_volume=recent_volume,
+                available_equipment=equipment, duration_tolerance_pct=tol,
+            ))
+            if chosen:
+                break
+        if chosen:
+            plan.sessions.append(PlannedSession(
+                day=long_day, day_date=_day_date(monday, long_day),
+                time_of_day="am", sport=long_sport, workout=chosen,
+                note="Weekly long session",
+            ))
+            used_workout_ids.add(chosen.id)
+            used_days.add(long_day)
+
+    # Fill remaining days with endurance/recovery sessions to hit sport hour targets
+    sport_remaining_minutes = {
+        sport: max(0, h * 60 - sum(s.workout.duration_min for s in plan.sessions if s.workout and s.sport == sport))
+        for sport, h in sport_hours.items()
+    }
+
+    for day in day_pool:
+        if day in used_days or not _placeable(day):
+            continue
+        if (day == "tuesday" or day == "thursday") and max_strength > 0:
+            # Reserved for strength when strength is active; open for normal sessions when max=0
+            continue
+        # Pick the sport that's most behind on volume
+        if not sport_remaining_minutes or max(sport_remaining_minutes.values()) <= 15:
+            break
+        sport = max(sport_remaining_minutes, key=sport_remaining_minutes.get)
+        target_dur = min(sport_remaining_minutes[sport], 60)
+        chosen = None
+        for tol in (0.40, 0.70, 1.0):
+            chosen = select_workout(library, SelectionCriteria(
+                sport=sport, focus="endurance", duration_min=target_dur,
+                phase=targets.phase, day_of_week=day,
+                exclude_ids=list(used_workout_ids), recent_volume=recent_volume,
+                available_equipment=equipment, duration_tolerance_pct=tol,
+            ))
+            if chosen:
+                break
+        if chosen:
+            plan.sessions.append(PlannedSession(
+                day=day, day_date=_day_date(monday, day), time_of_day="am",
+                sport=sport, workout=chosen,
+            ))
+            used_workout_ids.add(chosen.id)
+            used_days.add(day)
+            sport_remaining_minutes[sport] -= chosen.duration_min
+
+    # Brick run after Sunday's long bike if bricks scheduled this week
+    if targets.brick_count >= 1:
+        sunday_session = next((s for s in plan.sessions if s.day == "sunday" and s.sport == "bike"), None)
+        if sunday_session:
+            brick_run = next((w for w in library if w.brick_compatible and w.sport == "run"
+                              and w.duration_min <= 20), None)
+            if brick_run:
+                plan.sessions.append(PlannedSession(
+                    day="sunday", day_date=_day_date(monday, "sunday"),
+                    time_of_day="am_brick", sport="run", workout=brick_run,
+                    note="Brick run off the bike",
+                ))
+
+    # Rest day marker on the reserved recovery day (relocated up front if the configured day was
+    # freed for training). It was kept out of placement, so it's still empty. effective_rest is
+    # None only when a freed rest day had nowhere eligible to relocate to (week then has no rest).
+    if effective_rest is not None and effective_rest not in used_days:
+        plan.sessions.append(PlannedSession(
+            day=effective_rest, day_date=_day_date(monday, effective_rest),
+            time_of_day="all_day", sport="rest", is_rest=True,
+            note="Rest day. Walk, stretch, no structured training.",
+        ))
+        used_days.add(effective_rest)
+
+    _drop_unplaceable()
+    plan.sessions.sort(key=lambda s: (DAYS.index(s.day), s.time_of_day))
+    return plan

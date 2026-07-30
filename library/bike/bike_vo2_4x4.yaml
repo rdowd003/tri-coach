@@ -1,0 +1,89 @@
+id: bike_vo2_4x4
+sport: bike
+name: "VO2 — 4×4 min"
+version: 1
+
+focus: vo2
+secondary_focus: []
+purpose: >
+  Slightly longer VO2 reps. More TSS than 5x3. Brutal.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 60
+estimated_tss: 75
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Ramp"
+  - kind: pre_main
+    name: "Openers"
+    criticality: required
+    duration_sec: 180
+    intervals:
+      - reps: 3
+        duration_sec: 30
+        intensity: hard
+        target:
+          type: ftp_pct
+          value: "{ftp} * 1.15"
+        rest_sec: 30
+        note: "Open the legs"
+  - kind: main_set
+    name: "VO2"
+    criticality: required
+    duration_sec: 1920
+    intervals:
+      - reps: 4
+        duration_sec: 240
+        intensity: hard
+        target:
+          type: ftp_pct
+          value: "{ftp} * 1.12"
+        rest_sec: 240
+        note: "4 min at 112% FTP, 4 min easy"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 3
+  has_threshold: ftp
+
+cues:
+  - "VO2 max territory. Should HURT."
+  - "Pace is bullshit — go on RPE 9-10 if power numbers drift down."
+
+success_criteria:
+  - "Hit power on first 2, held above 105% on last 2"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

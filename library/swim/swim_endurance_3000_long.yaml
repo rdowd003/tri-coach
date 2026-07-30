@@ -1,0 +1,113 @@
+id: swim_endurance_3000_long
+sport: swim
+name: "Long aerobic — 3000"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Build top-end aerobic volume. The 'long swim' of the week — equivalent of a long run for swimming.
+
+phase_fit: [base, build]
+phase_avoid: [peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 70
+total_distance_m: 3000
+estimated_tss: 55
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 30
+        note: "Long easy swim"
+      - reps: 4
+        distance_m: 50
+        stroke: choice
+        intensity: easy
+        rest_sec: 10
+        note: "Mixed"
+  - kind: pre_main
+    name: "Activation"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Build to race pace"
+  - kind: main_set
+    name: "Long endurance"
+    criticality: required
+    distance_m: 2100
+    intervals:
+      - reps: 1
+        distance_m: 800
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 60
+        note: "Settle in. Find your sustainable pace and hold it."
+      - reps: 1
+        distance_m: 600
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 45
+        note: "Same pace as the 800"
+      - reps: 1
+        distance_m: 400
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Hold pace"
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 0
+        note: "Bring it home"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 2500
+  has_threshold: null
+  min_continuous_swim_m: 600
+
+cues:
+  - "Pacing is everything. Going out too hard on the 800 ruins the workout."
+  - "Should feel HARDER mentally than physically. That's correct for aerobic work."
+  - "If you start fading on the 400, scale rest up by 15 sec and finish."
+
+success_criteria:
+  - "Completed all 2100m of the main set without taking extra rest"
+  - "Final 300m pace within 5 sec/100m of opening 800m pace"
+  - "RPE 6-7 by the end (not 8+)"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

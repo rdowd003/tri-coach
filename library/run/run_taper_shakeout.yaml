@@ -1,0 +1,61 @@
+id: run_taper_shakeout
+sport: run
+name: "Taper shakeout — 20 min"
+version: 1
+
+focus: race_prep
+secondary_focus: []
+purpose: >
+  Pre-race shakeout. Day before or 2 days before. Move the legs, that's it.
+
+phase_fit: [taper]
+phase_avoid: [base, build]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 20
+estimated_tss: 15
+
+steps:
+  - kind: main_set
+    name: "Easy"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy 15 min"
+  - kind: pre_main
+    name: "Strides"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 3
+        duration_sec: 20
+        intensity: hard
+        rest_sec: 80
+        note: "3 short strides to wake the legs"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 0
+  has_threshold: threshold_pace
+
+cues:
+  - "If something hurts, stop. The point is freshness."
+
+success_criteria:
+  - "Felt good"
+  - "No new aches"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

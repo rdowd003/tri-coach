@@ -1,0 +1,66 @@
+id: run_progression_45
+sport: run
+name: "Progression run — slow to fast"
+version: 1
+
+focus: endurance
+secondary_focus: [threshold]
+purpose: >
+  Run negative-split: start easy, finish at tempo. Builds pacing discipline + finishing strength.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+estimated_tss: 55
+
+steps:
+  - kind: main_set
+    name: "Progression"
+    criticality: required
+    duration_sec: 2700
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "15 min easy"
+      - reps: 1
+        duration_sec: 900
+        intensity: aerobic
+        target:
+          type: pace_per_mile
+          value: "{threshold_pace} + 0:30"
+        note: "15 min steady (between easy and tempo)"
+      - reps: 1
+        duration_sec: 900
+        intensity: threshold
+        target:
+          type: pace_per_mile
+          value: "{threshold_pace} + 0:10"
+        note: "15 min tempo. Finish strong."
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 10
+  has_threshold: threshold_pace
+
+cues:
+  - "Discipline is everything. Don't go out hot."
+  - "Last 15 min should be the fastest."
+
+success_criteria:
+  - "Each segment faster than the previous"
+  - "Strong finish"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

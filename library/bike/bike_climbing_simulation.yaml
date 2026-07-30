@@ -1,0 +1,77 @@
+id: bike_climbing_simulation
+sport: bike
+name: "Climbing simulation — 4×5 min"
+version: 1
+
+focus: threshold
+secondary_focus: [endurance]
+purpose: >
+  Simulate climbing at threshold. Lower cadence, higher torque. Your strength.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 60
+estimated_tss: 65
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Ramp"
+  - kind: main_set
+    name: "Climbs"
+    criticality: required
+    duration_sec: 2400
+    intervals:
+      - reps: 4
+        duration_sec: 300
+        intensity: threshold
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.95"
+        rest_sec: 300
+        note: "5 min at 95% FTP, cadence 65-75rpm (climbing cadence). 5 min easy between."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 2
+  has_threshold: ftp
+
+cues:
+  - "Climbing cadence = lower, ~65-75rpm. Builds different muscle recruitment."
+  - "If outdoor, do this on an actual climb."
+
+success_criteria:
+  - "All 4 at target power"
+  - "Cadence low but smooth"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

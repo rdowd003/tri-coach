@@ -1,0 +1,99 @@
+id: bike_endurance_w_surges
+sport: bike
+name: "Endurance with surges"
+version: 1
+
+focus: endurance
+secondary_focus: [vo2]
+purpose: >
+  Long Z2 with embedded short surges. Mimics group-ride and race demands.
+
+phase_fit: [build]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 90
+estimated_tss: 80
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Ramp"
+  - kind: main_set
+    name: "Z2 + surges"
+    criticality: required
+    duration_sec: 4200
+    intervals:
+      - reps: 1
+        duration_sec: 1200
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.70"
+        note: "20 min Z2"
+      - reps: 3
+        duration_sec: 30
+        intensity: hard
+        target:
+          type: ftp_pct
+          value: "{ftp} * 1.15"
+        rest_sec: 270
+        note: "30 sec surge, 4:30 Z2 between"
+      - reps: 1
+        duration_sec: 900
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.70"
+        note: "15 min Z2"
+      - reps: 3
+        duration_sec: 30
+        intensity: hard
+        target:
+          type: ftp_pct
+          value: "{ftp} * 1.15"
+        rest_sec: 270
+        note: "30 sec surge, 4:30 Z2"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 3
+  has_threshold: ftp
+
+cues:
+  - "Surges = race pace touches embedded in aerobic ride."
+  - "Recovery between surges is FULL Z2, not easy."
+
+success_criteria:
+  - "Surges all hit target"
+  - "Z2 sections steady"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

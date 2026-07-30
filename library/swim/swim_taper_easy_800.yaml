@@ -1,0 +1,86 @@
+id: swim_taper_easy_800
+sport: swim
+name: "Taper shakeout — 800"
+version: 1
+
+focus: recovery
+secondary_focus: []
+purpose: >
+  Race week shakeout. The day before or 2 days before. Almost nothing but movement.
+
+phase_fit: [taper]
+phase_avoid: [base, build]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 20
+total_distance_m: 800
+estimated_tss: 10
+
+steps:
+  - kind: warmup
+    name: "Easy"
+    criticality: required
+    distance_m: 300
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 2
+        distance_m: 50
+        stroke: choice
+        intensity: easy
+        rest_sec: 10
+        note: "Mix"
+  - kind: main_set
+    name: "Touch race pace"
+    criticality: required
+    distance_m: 300
+    intervals:
+      - reps: 4
+        distance_m: 25
+        stroke: freestyle
+        intensity: hard
+        rest_sec: 30
+        note: "4 short fast 25s, just to remind the body"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Float, easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 0
+  has_threshold: null
+  min_continuous_swim_m: 200
+
+cues:
+  - "If you feel weird, do less. Better to under-swim than over-swim race week."
+
+success_criteria:
+  - "Felt good getting out of the pool"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

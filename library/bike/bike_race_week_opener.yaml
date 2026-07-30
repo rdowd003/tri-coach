@@ -1,0 +1,75 @@
+id: bike_race_week_opener
+sport: bike
+name: "Race-week opener — 20 min"
+version: 1
+
+focus: race_prep
+secondary_focus: []
+purpose: >
+  Day-before or 2-days-before race. Wake the legs up, that's it.
+
+phase_fit: [taper]
+phase_avoid: [base, build, peak]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 20
+estimated_tss: 12
+
+steps:
+  - kind: warmup
+    name: "Easy spin"
+    criticality: required
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Easy"
+  - kind: main_set
+    name: "Openers"
+    criticality: required
+    duration_sec: 480
+    intervals:
+      - reps: 3
+        duration_sec: 20
+        intensity: hard
+        target:
+          type: ftp_pct
+          value: "{ftp} * 1.10"
+        rest_sec: 140
+        note: "20 sec at 110% FTP, 2:20 easy. Just to remind the legs."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    duration_sec: 120
+    intervals:
+      - reps: 1
+        duration_sec: 120
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 0
+  has_threshold: ftp
+
+cues:
+  - "Day-before-race spin. Don't think about it, just spin."
+
+success_criteria:
+  - "Done in 20 min"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

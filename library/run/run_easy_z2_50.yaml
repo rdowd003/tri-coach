@@ -1,0 +1,51 @@
+id: run_easy_z2_50
+sport: run
+name: "Easy Z2 — 50 min"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Mid-length easy. Between 45 and 60.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 50
+estimated_tss: 45
+
+steps:
+  - kind: main_set
+    name: "Easy"
+    criticality: required
+    duration_sec: 3000
+    intervals:
+      - reps: 1
+        duration_sec: 3000
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy throughout"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 8
+  has_threshold: threshold_pace
+
+cues:
+  - "Easy pace, even effort."
+
+success_criteria:
+  - "Pace stable"
+  - "RPE ≤ 5"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

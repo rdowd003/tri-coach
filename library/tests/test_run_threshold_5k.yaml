@@ -1,0 +1,84 @@
+id: test_run_threshold_5k
+sport: run
+name: "Run threshold — 5k time trial"
+version: 1
+
+focus: test
+secondary_focus: []
+purpose: >
+  Establish run threshold pace using a 5k all-out time trial. The traditional protocol —
+  more accurate than a 1-mile TT, but higher recovery cost.
+
+phase_fit: [base]
+phase_avoid: [build, peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+estimated_tss: 65
+
+test_variant: full
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "10 min easy"
+      - reps: 4
+        duration_sec: 20
+        intensity: hard
+        rest_sec: 40
+        note: "Strides to open up"
+  - kind: main_set
+    name: "5k TT"
+    criticality: required
+    distance_m: 5000
+    intervals:
+      - reps: 1
+        distance_m: 5000
+        intensity: max
+        note: "5k all-out. Track preferred (consistent surface). RECORD TIME. Threshold pace ≈ 5k pace + 15 sec/mile."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [track, outdoor]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 8
+  has_threshold: null
+
+cues:
+  - "Track is ideal — flat, consistent."
+  - "Pace conservatively first km. Empty the tank in the last km."
+  - "Threshold pace ≈ 5k pace + 15 sec/mile (~lactate threshold)."
+  - "Your reported avg race pace was 6:30/mile, so expect somewhere around that or slightly faster."
+
+success_criteria:
+  - "Completed 5k"
+  - "Even or negative split"
+  - "Recorded result in athlete config"
+
+source: "Jack Daniels / VDOT threshold estimation"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-25

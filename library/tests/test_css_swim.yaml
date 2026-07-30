@@ -1,0 +1,92 @@
+id: test_css_swim
+sport: swim
+name: "CSS test — 400 + 200 time trial"
+version: 1
+
+focus: test
+secondary_focus: []
+purpose: >
+  Establish Critical Swim Speed. Two max-effort time trials with full recovery between. Anchor for all threshold work.
+
+phase_fit: [base]
+phase_avoid: [build, peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+total_distance_m: 1500
+estimated_tss: 50
+
+test_variant: both
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 700
+    intervals:
+      - reps: 4
+        distance_m: 100
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        intensity: easy
+        rest_sec: 10
+        note: "Drill / swim mix"
+      - reps: 2
+        distance_m: 50
+        intensity: aerobic
+        rest_sec: 20
+        note: "Build to fast"
+  - kind: main_set
+    name: "Test"
+    criticality: required
+    distance_m: 700
+    intervals:
+      - reps: 1
+        distance_m: 400
+        intensity: max
+        note: "400m all-out time trial. Pace it to finish strong. RECORD TIME."
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        note: "5 min active recovery. Easy 50s, float, whatever."
+      - reps: 1
+        distance_m: 200
+        intensity: max
+        note: "200m all-out time trial. This SHOULD hurt. RECORD TIME."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        intensity: easy
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 0
+  has_threshold: null
+  min_continuous_swim_m: 400
+
+cues:
+  - "This is a TEST. Trust the protocol — pace the 400 to finish strong, then empty the tank on the 200."
+  - "CSS = (400_distance - 200_distance) / (400_time - 200_time)"
+  - "Or use the calculator at MyProCoach's website with your two times."
+
+success_criteria:
+  - "Completed both TTs"
+  - "200 time faster than 400 pace"
+  - "Recorded results in athlete config"
+
+source: "Standard CSS protocol (Maglischo, refined by SwimSmooth)"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-25

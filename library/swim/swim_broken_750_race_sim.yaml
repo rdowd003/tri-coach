@@ -1,0 +1,122 @@
+id: swim_broken_750_race_sim
+sport: swim
+name: "Broken 750 — race simulation"
+version: 1
+
+focus: race_prep
+secondary_focus: [threshold]
+purpose: >
+  Simulate the 750m sprint-tri swim distance, broken into manageable chunks at race pace. Tests fitness and pacing.
+
+phase_fit: [peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+total_distance_m: 1800
+estimated_tss: 70
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 30
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Build"
+  - kind: pre_main
+    name: "Race start sim"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 20
+        note: "Race start pace — fast off the wall"
+  - kind: main_set
+    name: "Broken 750"
+    criticality: required
+    distance_m: 900
+    intervals:
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 30
+        note: "Opening 300 — race pace, settle in"
+      - reps: 1
+        distance_m: 250
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 30
+        note: "Middle 250 — hold pace, this is where races are won/lost"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 0
+        note: "Final 200 — try to finish strong, surge if you have it"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 5000
+  has_threshold: css_pace
+  min_continuous_swim_m: 500
+
+cues:
+  - "This is the closest you'll get in the pool to actual race effort."
+  - "Total time × 750/750 ≈ predicted race time (minus open-water and start chaos)"
+  - "Practice your exact race breathing pattern."
+
+success_criteria:
+  - "Average pace across the broken 750 = approximately your goal race pace"
+  - "Final 200 not slower than middle 250"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,77 @@
+id: run_long_45_w_pickups
+sport: run
+name: "Long run with pickups — 45 min"
+version: 1
+
+focus: endurance
+secondary_focus: [threshold]
+purpose: >
+  Easy long run with 4-5 short tempo pickups embedded. Bridges aerobic and threshold work.
+
+phase_fit: [build]
+phase_avoid: [base, peak, taper]
+time_of_week_preference: weekend
+brick_compatible: false
+
+duration_min: 45
+estimated_tss: 50
+
+steps:
+  - kind: warmup
+    name: "Easy"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "15 min easy"
+  - kind: main_set
+    name: "Pickups"
+    criticality: required
+    duration_sec: 1500
+    intervals:
+      - reps: 4
+        duration_sec: 120
+        intensity: threshold
+        target:
+          type: pace_per_mile
+          value: "{threshold_pace} + 0:15"
+        rest_sec: 240
+        note: "2 min tempo, 4 min easy between"
+  - kind: cooldown
+    name: "Easy"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 12
+  has_threshold: threshold_pace
+
+cues:
+  - "Pickups stress different system than just easy running."
+  - "Easy sections should be TRULY easy — recovery, not 'kinda fast'."
+
+success_criteria:
+  - "Each pickup at target pace"
+  - "Recovery sections genuinely easy"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

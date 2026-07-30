@@ -1,0 +1,77 @@
+id: bike_tempo_3x12
+sport: bike
+name: "Tempo — 3×12 min"
+version: 1
+
+focus: endurance
+secondary_focus: [threshold]
+purpose: >
+  Tempo intervals — between Z2 and sweet spot. Builds aerobic endurance at higher intensity than pure Z2.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 70
+estimated_tss: 70
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Ramp"
+  - kind: main_set
+    name: "Tempo"
+    criticality: required
+    duration_sec: 2700
+    intervals:
+      - reps: 3
+        duration_sec: 720
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.82"
+        rest_sec: 180
+        note: "80-85% FTP. 3 min easy between."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 2
+  has_threshold: ftp
+
+cues:
+  - "Tempo = controlled hard. Should feel sustainable but you're working."
+  - "Less stressful than threshold, more productive than Z2."
+
+success_criteria:
+  - "All 3 at 80-85% FTP"
+  - "Even effort across"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,50 @@
+id: bike_recovery_indoor_easy
+sport: bike
+name: "Recovery — 20 min easy indoor"
+version: 1
+
+focus: recovery
+secondary_focus: []
+purpose: >
+  Shortest possible recovery. For squeeze-it-in days.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 20
+estimated_tss: 8
+
+steps:
+  - kind: main_set
+    name: "Easy"
+    criticality: required
+    duration_sec: 1200
+    intervals:
+      - reps: 1
+        duration_sec: 1200
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy spin, high cadence"
+
+equipment_required: []
+equipment_optional: []
+location: [trainer]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 0
+  has_threshold: null
+
+cues:
+  - "20 min of doing nothing on a bike. Don't overthink it."
+
+success_criteria:
+  - "Did it"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

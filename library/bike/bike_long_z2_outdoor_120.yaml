@@ -1,0 +1,76 @@
+id: bike_long_z2_outdoor_120
+sport: bike
+name: "Long ride — 2 hours Z2"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Weekend long ride. Pure aerobic endurance. Outdoor preferred (variety, terrain).
+
+phase_fit: [base, build]
+phase_avoid: [peak, taper]
+time_of_week_preference: weekend
+brick_compatible: false
+
+duration_min: 120
+estimated_tss: 90
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Ramp up over 15 min"
+  - kind: main_set
+    name: "Long Z2"
+    criticality: required
+    duration_sec: 6300
+    intervals:
+      - reps: 1
+        duration_sec: 6300
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.70"
+        note: "Steady Z2. Take terrain as it comes. Don't smash hills, ride them at moderate effort."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: [power_meter]
+location: [outdoor, trainer]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 3
+  has_threshold: ftp
+
+cues:
+  - "Outdoor when possible. Variety in terrain trains adaptation."
+  - "Bring fuel — 2hrs is when you need it."
+
+success_criteria:
+  - "Felt fresh enough at the end to do 30 more minutes if asked"
+  - "Avg power within Z2"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,86 @@
+id: swim_aerobic_1800
+sport: swim
+name: "Aerobic — 1800"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Mid-length aerobic swim. Use as bread-and-butter base session.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 40
+total_distance_m: 1800
+estimated_tss: 30
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "Build"
+  - kind: main_set
+    name: "Aerobic blocks"
+    criticality: required
+    distance_m: 1200
+    intervals:
+      - reps: 3
+        distance_m: 200
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Steady aerobic"
+      - reps: 6
+        distance_m: 100
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Same pace as 200s"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 1500
+  has_threshold: null
+  min_continuous_swim_m: 300
+
+cues:
+  - "Conversational pace if you could talk underwater."
+
+success_criteria:
+  - "Even pacing across 200s and 100s"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,81 @@
+id: swim_short_recovery_1000
+sport: swim
+name: "Short recovery — 1000"
+version: 1
+
+focus: recovery
+secondary_focus: [technique]
+purpose: >
+  Very short recovery swim. Use the day after a hard bike or run, or when time is limited.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 25
+total_distance_m: 1000
+estimated_tss: 12
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 300
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 2
+        distance_m: 50
+        stroke: choice
+        intensity: easy
+        rest_sec: 10
+        note: "Mix"
+  - kind: main_set
+    name: "Easy aerobic"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 5
+        distance_m: 100
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth aerobic"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 0
+  has_threshold: null
+  min_continuous_swim_m: 200
+
+cues:
+  - "This is recovery + maintenance. Don't push pace."
+  - "Good for getting in the water on busy days when 2k+ won't happen."
+
+success_criteria:
+  - "Felt fresher at end than at start"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

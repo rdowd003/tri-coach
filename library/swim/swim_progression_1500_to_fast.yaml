@@ -1,0 +1,114 @@
+id: swim_progression_1500_to_fast
+sport: swim
+name: "Progression — slow to fast"
+version: 1
+
+focus: threshold
+secondary_focus: [pacing]
+purpose: >
+  Practice negative splitting. Each block goes faster than the last.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+total_distance_m: 1900
+estimated_tss: 55
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "Build"
+  - kind: main_set
+    name: "Progression"
+    criticality: required
+    distance_m: 1300
+    intervals:
+      - reps: 1
+        distance_m: 400
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Easy aerobic"
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 30
+        note: "Slightly faster"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 30
+        note: "CSS pace"
+      - reps: 1
+        distance_m: 100
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 30
+        note: "Race pace — faster than CSS"
+      - reps: 3
+        distance_m: 100
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Easy to finish"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 1500
+  has_threshold: css_pace
+  min_continuous_swim_m: 400
+
+cues:
+  - "Each distance should be measurably faster pace than the previous."
+  - "The hardest discipline is staying easy on the 400 — you'll want to start fast."
+
+success_criteria:
+  - "Pace per 100 dropped at each block"
+  - "The 100 was your fastest pace"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

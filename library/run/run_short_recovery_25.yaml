@@ -1,0 +1,51 @@
+id: run_short_recovery_25
+sport: run
+name: "Recovery jog — 25 min"
+version: 1
+
+focus: recovery
+secondary_focus: []
+purpose: >
+  Very easy recovery run. Day after hard.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 25
+estimated_tss: 18
+
+steps:
+  - kind: main_set
+    name: "Recovery jog"
+    criticality: required
+    duration_sec: 1500
+    intervals:
+      - reps: 1
+        duration_sec: 1500
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace} + 0:30"
+        note: "Slower than easy. Conversational+. Walk if needed."
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 0
+  has_threshold: threshold_pace
+
+cues:
+  - "Recovery means recovery. If HR climbs, walk."
+  - "Not all runs need to be 'good'. This is maintenance."
+
+success_criteria:
+  - "Felt fresher at the end"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

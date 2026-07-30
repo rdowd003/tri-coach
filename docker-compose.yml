@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tri-coach-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tri}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tri_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-tri_coach}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - tri_postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tri} -d ${POSTGRES_DB:-tri_coach}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  tri_postgres_data:
+    name: tri_coach_postgres_data

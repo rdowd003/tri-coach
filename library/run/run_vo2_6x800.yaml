@@ -1,0 +1,87 @@
+id: run_vo2_6x800
+sport: run
+name: "VO2 — 6×800m"
+version: 1
+
+focus: vo2
+secondary_focus: []
+purpose: >
+  Classic Jack Daniels VO2 session. Faster than threshold, builds top-end aerobic capacity.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 50
+estimated_tss: 70
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "15 min easy"
+  - kind: pre_main
+    name: "Strides"
+    criticality: required
+    duration_sec: 240
+    intervals:
+      - reps: 4
+        duration_sec: 20
+        intensity: hard
+        rest_sec: 40
+        note: "Strides to open up"
+  - kind: main_set
+    name: "VO2 800s"
+    criticality: required
+    duration_sec: 1980
+    intervals:
+      - reps: 6
+        distance_m: 800
+        intensity: hard
+        target:
+          type: pace_per_mile
+          value: "{threshold_pace} - 0:20"
+        rest_sec: 180
+        note: "800m at 20 sec/mile faster than threshold. 3 min jog between."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 480
+    intervals:
+      - reps: 1
+        duration_sec: 480
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, track, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 15
+  has_threshold: threshold_pace
+
+cues:
+  - "VO2 work = HARD. RPE 8-9."
+  - "Form first when fatigue hits — short fast steps, not loping."
+
+success_criteria:
+  - "All 6 within 5 sec of each other"
+  - "Last one not 10+ sec slower than first"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

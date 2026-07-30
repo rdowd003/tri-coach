@@ -1,0 +1,92 @@
+id: swim_css_400s_3x400
+sport: swim
+name: "Threshold — 3×400"
+version: 1
+
+focus: threshold
+secondary_focus: [endurance]
+purpose: >
+  Sustained threshold work. Builds the ability to hold race pace for the entire sprint distance.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 60
+total_distance_m: 2400
+estimated_tss: 70
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 30
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Build"
+  - kind: main_set
+    name: "3×400 at CSS"
+    criticality: required
+    distance_m: 1700
+    intervals:
+      - reps: 3
+        distance_m: 400
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 60
+        note: "CSS pace. Each 400 should mirror the others."
+      - reps: 1
+        distance_m: 100
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 1500
+  has_threshold: css_pace
+  min_continuous_swim_m: 500
+
+cues:
+  - "This is one of the hardest swim sessions in the library — only do when fresh."
+  - "If first 400 is more than 5 sec faster than your CSS test 400, slow down before rep 2."
+
+success_criteria:
+  - "All 3 within 8 sec of each other"
+  - "Felt like you could have done a 4th if needed"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

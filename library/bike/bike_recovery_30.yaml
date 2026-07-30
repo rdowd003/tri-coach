@@ -1,0 +1,51 @@
+id: bike_recovery_30
+sport: bike
+name: "Short spin — 30 min"
+version: 1
+
+focus: recovery
+secondary_focus: []
+purpose: >
+  Very short recovery. For day after big efforts or when squeezing in maintenance.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 30
+estimated_tss: 15
+
+steps:
+  - kind: main_set
+    name: "Easy spin"
+    criticality: required
+    duration_sec: 1800
+    intervals:
+      - reps: 1
+        duration_sec: 1800
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy spin, high cadence"
+
+equipment_required: []
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 0
+  has_threshold: null
+
+cues:
+  - "Truly easy. Watch a video, listen to a podcast."
+
+success_criteria:
+  - "RPE ≤ 3"
+  - "Legs feel better at the end"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

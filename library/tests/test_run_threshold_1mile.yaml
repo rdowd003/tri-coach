@@ -1,0 +1,85 @@
+id: test_run_threshold_1mile
+sport: run
+name: "Run threshold — 1-mile time trial"
+version: 1
+
+focus: test
+secondary_focus: []
+purpose: >
+  Establish run threshold pace using a 1-mile all-out time trial. Faster, lower-fatigue
+  alternative to the 5K TT. Good when you already know your rough pace and just need
+  a recent number, or when recovery cost matters.
+
+phase_fit: [base]
+phase_avoid: [build, peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 30
+estimated_tss: 35
+
+test_variant: short
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "10 min easy jog"
+      - reps: 4
+        duration_sec: 20
+        intensity: hard
+        rest_sec: 40
+        note: "Strides to open up the legs"
+  - kind: main_set
+    name: "1-mile TT"
+    criticality: required
+    distance_m: 1609
+    intervals:
+      - reps: 1
+        distance_m: 1609
+        intensity: max
+        note: "1 mile all-out. Track preferred (flat, accurate distance). RECORD TIME. Threshold pace ≈ mile pace × 1.08."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [track, outdoor]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 5
+  has_threshold: null
+
+cues:
+  - "Track is ideal. A flat road segment works if you have a GPS-accurate course."
+  - "Pace it like the last 1 mile of a 5K — fast but controlled, not a sprint."
+  - "Threshold pace ≈ 1-mile pace × 1.08."
+  - "Marathon background: your mile TT will feel different than your 5K TT. Expect a slightly faster pace per mile."
+
+success_criteria:
+  - "Completed the mile at sustained max effort"
+  - "Even or slightly negative split (quarters)"
+  - "Recorded result in athlete config"
+
+source: "Jack Daniels / VDOT — mile TT estimation"
+tags: []
+created: 2026-05-25
+last_modified: 2026-05-25

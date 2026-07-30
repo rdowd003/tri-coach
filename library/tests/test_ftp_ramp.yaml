@@ -1,0 +1,80 @@
+id: test_ftp_ramp
+sport: bike
+name: "FTP ramp test"
+version: 1
+
+focus: test
+secondary_focus: []
+purpose: >
+  Establish FTP using a ramp test. Progressive increase in power until failure. Industry standard.
+
+phase_fit: [base]
+phase_avoid: [build, peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 50
+estimated_tss: 55
+
+test_variant: short
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "100"
+        note: "10 min easy spin (or 100W if no FTP yet)"
+      - reps: 3
+        duration_sec: 60
+        intensity: hard
+        rest_sec: 60
+        note: "60 sec hard, 60 sec easy openers"
+  - kind: main_set
+    name: "Ramp"
+    criticality: required
+    duration_sec: 1800
+    intervals:
+      - reps: 1
+        duration_sec: 1800
+        intensity: max
+        note: "Ramp test: Start at 100W. Increase by 25W every minute. Hold each step for the full minute. Continue until you cannot maintain cadence (~80rpm) at the new step. NOTE the wattage of the last completed minute. FTP estimate = 75% of that wattage."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: required
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        note: "Easy spin to recover. You'll be wrecked — this is fine."
+
+equipment_required: [power_meter, trainer]
+equipment_optional: []
+location: [trainer]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 1
+  has_threshold: null
+
+cues:
+  - "Indoor only — controlled environment."
+  - "Push to failure. The test only works if you genuinely max out."
+  - "Common values: 200-250W for trained female athletes, 250-350W for trained male."
+  - "FTP = 0.75 × peak 1-min power"
+
+success_criteria:
+  - "Completed at least 8 steps"
+  - "Genuinely couldn't hold cadence at end"
+  - "Recorded result in athlete config"
+
+source: "TrainerRoad/Coggan ramp protocol"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-25

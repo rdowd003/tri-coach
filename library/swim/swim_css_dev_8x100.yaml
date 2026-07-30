@@ -1,0 +1,100 @@
+id: swim_css_dev_8x100
+sport: swim
+name: "CSS development — 8×100"
+version: 1
+
+focus: threshold
+secondary_focus: [pacing]
+purpose: >
+  Build sustainable threshold speed. Each 100 should be within 2 sec of each other. Pacing matters more than going hard.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+total_distance_m: 1800
+estimated_tss: 55
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 10
+        note: "25 drill / 25 swim — drill of choice"
+  - kind: pre_main
+    name: "Activation"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Build each 50, last near CSS"
+  - kind: main_set
+    name: "CSS development"
+    criticality: required
+    distance_m: 1000
+    intervals:
+      - reps: 8
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 15
+        note: "Hold CSS pace exactly. Drop more than 2s → take an extra 10s rest, continue."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy, smooth out"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 1500
+  has_threshold: css_pace
+  min_continuous_swim_m: 400
+
+cues:
+  - "Pace = pace. Don't go out hot on the first 100, you'll pay for it on rep 6."
+  - "Breathing pattern: try 3 strokes per breath. If you can't hold it, swap to 2."
+  - "Stroke count check: count strokes on rep 1, try to hit the same number on rep 8."
+
+success_criteria:
+  - "All 8 reps within 2 seconds of target CSS pace"
+  - "Last 100 not slower than first 100 by more than 2 seconds"
+  - "Stroke count on rep 8 within 2 of rep 1"
+  - "RPE 7-8 on the last 2 reps (hard but controlled, not max)"
+
+source: "SwimSmooth methodology, adapted. Confirmed across U.S. Masters Swimming, 220 Triathlon, Scientific Triathlon."
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

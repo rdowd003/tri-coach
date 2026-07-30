@@ -1,0 +1,108 @@
+id: swim_css_minus_sprint_specific
+sport: swim
+name: "Sprint-specific CSS — 6×100 fast"
+version: 1
+
+focus: threshold
+secondary_focus: [race_prep]
+purpose: >
+  Race-specific work for sprint tri (750m). Target pace is CSS minus 2-4 sec/100m. Practice the actual race pace.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+total_distance_m: 1700
+estimated_tss: 65
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 20
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Build to fast"
+  - kind: pre_main
+    name: "Activation"
+    criticality: required
+    distance_m: 200
+    intervals:
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 20
+        note: "Race pace, short and sharp"
+  - kind: main_set
+    name: "Race pace 100s"
+    criticality: required
+    distance_m: 800
+    intervals:
+      - reps: 6
+        distance_m: 100
+        stroke: freestyle
+        intensity: hard
+        target:
+          type: pace_per_100
+          value: "{css_pace} - 3"
+          tolerance_sec: 3
+        rest_sec: 30
+        note: "CSS minus 2-4 sec/100m. This is HARD."
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 0
+        note: "Easy 200 to flush"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 1500
+  has_threshold: css_pace
+  min_continuous_swim_m: 400
+
+cues:
+  - "This is RACE pace, not threshold pace. Goes harder than CSS sets."
+  - "If you can't hit CSS-2 by rep 3, you're not ready for this session yet. Switch to 8x100 at CSS."
+  - "Practice breathing exactly like you would in the race."
+
+success_criteria:
+  - "All 6 reps faster than CSS pace"
+  - "Last 2 reps not slower than first 2 by more than 3 sec"
+
+source: "220 Triathlon sprint-specific CSS protocol"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

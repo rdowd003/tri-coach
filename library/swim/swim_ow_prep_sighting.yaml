@@ -1,0 +1,113 @@
+id: swim_ow_prep_sighting
+sport: swim
+name: "Open-water prep — sighting & pace"
+version: 1
+
+focus: race_prep
+secondary_focus: [technique]
+purpose: >
+  Pool simulation of open-water demands. Sighting practice, group-swim awareness, race-pace settling.
+
+phase_fit: [build, peak]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+total_distance_m: 2000
+estimated_tss: 45
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 400
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Add sighting — head up every 6 strokes"
+  - kind: main_set
+    name: "Race simulation"
+    criticality: required
+    distance_m: 1400
+    intervals:
+      - reps: 4
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 20
+        note: "Sight every 4 strokes. CSS pace."
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 30
+        note: "Sight every 6 strokes. CSS pace."
+      - reps: 1
+        distance_m: 400
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 60
+        note: "Continuous race simulation: sight every 6, settle into sustainable pace, no walls (do flip turns)."
+      - reps: 4
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 20
+        note: "Back to CSS, sight every 4. Mimic a surge mid-race."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 4000
+  has_threshold: css_pace
+  min_continuous_swim_m: 400
+
+cues:
+  - "Sighting: head up only enough to see, not enough to slow down. Practice keeping hips up."
+  - "The 400 mimics race conditions. No wall pushes — just turn and go."
+  - "Surges at race start/end are part of every triathlon. The final 4x100 practices the finish surge."
+
+success_criteria:
+  - "Could sight without breaking stroke rhythm"
+  - "400 didn't blow up — pace held"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

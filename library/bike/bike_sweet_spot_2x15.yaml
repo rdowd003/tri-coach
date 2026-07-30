@@ -1,0 +1,77 @@
+id: bike_sweet_spot_2x15
+sport: bike
+name: "Sweet spot — 2×15 min"
+version: 1
+
+focus: threshold
+secondary_focus: [endurance]
+purpose: >
+  Longer sweet spot intervals. Builds sustained power at near-threshold.
+
+phase_fit: [build]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 70
+estimated_tss: 80
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Easy ramp"
+  - kind: main_set
+    name: "Sweet spot"
+    criticality: required
+    duration_sec: 2400
+    intervals:
+      - reps: 2
+        duration_sec: 900
+        intensity: threshold
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.90"
+        rest_sec: 300
+        note: "Hold 88-92% FTP. Cadence 90+."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 3
+  has_threshold: ftp
+
+cues:
+  - "Longer reps stress mental fatigue management as much as physical."
+  - "Stay focused on cadence and power numbers throughout."
+
+success_criteria:
+  - "Both intervals within 5W of target"
+  - "Second not significantly slower than first"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

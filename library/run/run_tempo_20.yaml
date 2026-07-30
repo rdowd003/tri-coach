@@ -1,0 +1,76 @@
+id: run_tempo_20
+sport: run
+name: "Tempo — 20 min sustained"
+version: 1
+
+focus: threshold
+secondary_focus: []
+purpose: >
+  Classic tempo. ~15 sec/mile slower than threshold. Builds sustained aerobic power.
+
+phase_fit: [base, build, peak]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+estimated_tss: 55
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 720
+    intervals:
+      - reps: 1
+        duration_sec: 720
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "12 min easy"
+  - kind: main_set
+    name: "Tempo"
+    criticality: required
+    duration_sec: 1200
+    intervals:
+      - reps: 1
+        duration_sec: 1200
+        intensity: threshold
+        target:
+          type: pace_per_mile
+          value: "{threshold_pace} + 0:15"
+        note: "20 min at tempo (threshold +15 sec/mile). Comfortably hard."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "10 min easy"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 10
+  has_threshold: threshold_pace
+
+cues:
+  - "Tempo = comfortably hard. Just under threshold."
+  - "If first 5 min feel too easy, you're probably right at it. Don't speed up."
+
+success_criteria:
+  - "Hit pace target"
+  - "RPE 7 throughout"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

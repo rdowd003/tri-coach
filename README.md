@@ -1,0 +1,259 @@
+# tri-coach
+
+A self-service triathlon training system. Pulls data from Garmin Connect, computes training load,
+generates structured weekly plans as Markdown, and (eventually) pushes workouts back to your watch.
+
+Built for a single athlete (me). Single source of truth for thresholds, schedule, races, and constraints
+is `config/athlete.yaml`. No login screens, no SaaS, no monthly fee.
+
+---
+
+## Status
+
+**Phase 1.5 — what's working now:**
+- Pull last N days of activities + daily wellness from Garmin (incl. subjective Feel / RPE / notes)
+- Compute TSS per activity (power / pace / HR / duration fallback per sport)
+- Compute daily load, CTL / ATL / TSB per day per sport, weekly summaries
+- ~80-workout library (swim / bike / run / tests / club placeholders) in YAML
+- Periodizer + scheduler + renderer generates Markdown weekly plans respecting constraints
+- Manual body weight logging via CLI
+- DB backup script
+
+**Coming next (Phase 2 / 1.6):**
+- Plan storage in the `planning` DB schema
+- `tri replan` for mid-week adjustments
+- iOS Shortcut for daily check-ins
+- Garmin structured workout push to the watch
+- Library pruning based on real workout-eval feedback
+
+---
+
+## Quickstart
+
+**Prerequisites:**
+- macOS or Linux
+- Docker Desktop (for Postgres)
+- Python 3.12+
+- A Garmin Connect account
+
+```bash
+# 1. Clone or extract
+cd tri-coach
+
+# 2. Set up credentials
+cp .env.example .env
+# Edit .env: add your Garmin email and password
+
+# 3. Bootstrap (starts Postgres, installs deps, ingests last 90 days, computes metrics)
+./scripts/bootstrap.sh
+
+# 4. Verify
+tri status
+```
+
+You should see your current CTL / ATL / TSB by sport plus recent-weeks summary.
+
+---
+
+## Day-to-day usage
+
+```bash
+# Weekly Sunday routine (ingest, rebuild, backup, plan next week)
+tri ingest all --days 7 && tri metrics rebuild && ./scripts/backup_db.sh weekly && tri plan-next-week
+
+# Daily: see today's session
+tri today
+
+# Log body weight (Monday mornings or whenever)
+tri weight log 72.4              # kg
+tri weight log 159.2 --lb        # pounds (converts)
+tri weight recent --days 14
+tri weight stats --days 30
+
+# Generate plans
+tri plan-next-week               # default: next Monday's week
+tri plan-this-week               # current calendar week
+tri plan-week --start 2026-06-15 # any Monday explicitly
+
+# Specific date-range data pull
+tri ingest activities --start 2026-05-01 --end 2026-05-21
+tri ingest wellness --start 2026-05-01 --end 2026-05-21
+
+# After editing thresholds in config/athlete.yaml
+tri metrics rebuild
+```
+
+---
+
+## Architecture
+
+```
+External (read)            Ingest                       Storage                          Surfaces
+─────────────────          ──────────────────           ──────────────────────           ─────────────────
+Garmin Connect      ─────► tri ingest activities ─────► raw.activities             ────► tri status
+                           tri ingest wellness          raw.daily_wellness               tri today
+                           tri ingest fit-files         raw.weight_log                   tri plan-next-week
+Manual entry        ─────► tri weight log               (preserves full JSONB)
+.fit files (TPV)    ─────► tri ingest fit-files
+                                                        Derived (computed):
+                                                        ──────────────────────
+                                                        derived.activity_sport
+                                                        derived.activity_tss
+                                                        derived.daily_load
+                                                        derived.fitness_balance     ────► data/plans/*.md
+                                                        derived.weekly_summary            (Markdown weekly plans)
+
+                                                        Planning (Phase 2):
+                                                        ──────────────────────
+                                                        planning.*                  ────► (Garmin push, later)
+```
+
+Three Postgres schemas:
+- **`raw`** — Garmin data as-is, including full JSON payloads. Re-derivable from JSONB if our extracted schema changes.
+- **`derived`** — computed metrics. Rebuildable from `raw` at any time via `tri metrics rebuild`.
+- **`planning`** — what the planner schedules. Empty until Phase 2.
+
+The planner reads from `derived` (recent volume, TSB) + `config/athlete.yaml` (thresholds, schedule, races) + `library/*.yaml` (workout pool) and writes Markdown files to `data/plans/`. No DB writes yet.
+
+---
+
+## Repo layout
+
+```
+tri-coach/
+├── config/
+│   └── athlete.yaml         # thresholds, schedule, races, strength prefs, club workouts
+├── data/
+│   ├── plans/               # generated weekly Markdown plans (gitignored)
+│   ├── backups/             # gzipped Postgres dumps (gitignored)
+│   └── tokens/              # Garmin SSO tokens (gitignored)
+├── docker/
+│   └── init.sql             # Postgres schemas + tables
+├── docker-compose.yml       # Postgres service
+├── library/                 # workout library (YAML files, ~80 workouts)
+│   ├── swim/
+│   ├── bike/
+│   ├── run/
+│   ├── tests/               # CSS / FTP / run threshold protocol tests
+│   └── club/                # Run Club Saturday, Tri Club track Tuesday placeholders
+├── notes/                   # reference docs (see notes/README.md)
+├── notebooks/               # Jupyter exploration
+├── scripts/
+│   ├── bootstrap.sh         # one-shot setup
+│   ├── backup_db.sh         # dump Postgres to data/backups/
+│   ├── restore_db.sh        # restore a backup
+│   ├── generate_library.py  # regenerate library YAMLs (don't run unless intended)
+│   └── migrations/          # numbered SQL migrations
+├── src/tri/
+│   ├── cli.py               # main entry: `tri`
+│   ├── db.py                # SQLAlchemy session
+│   ├── settings.py          # env config
+│   ├── logging_setup.py
+│   ├── ingest/              # Garmin pull
+│   │   ├── activities.py
+│   │   ├── wellness.py
+│   │   ├── fit_files.py
+│   │   └── garmin_client.py
+│   ├── metrics/             # TSS + CTL/ATL/TSB + weekly summaries
+│   │   ├── tss.py
+│   │   └── load.py
+│   ├── library/             # workout schema + loader + selector
+│   │   ├── schema.py
+│   │   ├── loader.py
+│   │   └── selector.py
+│   ├── planner/             # periodizer + scheduler + renderer
+│   │   ├── periodizer.py
+│   │   ├── scheduler.py
+│   │   └── renderer.py
+│   └── commands/            # CLI subcommands
+│       ├── ingest.py
+│       ├── metrics.py
+│       ├── status.py
+│       ├── plan_week.py
+│       ├── today.py
+│       └── weight.py
+└── tests/                   # pytest (59 passing)
+```
+
+---
+
+## Backups
+
+```bash
+# Manual backup (recommended weekly)
+./scripts/backup_db.sh weekly
+
+# Restore (confirms before overwriting)
+./scripts/restore_db.sh data/backups/tri_coach-2026-05-22-weekly.sql.gz
+```
+
+Backups go to `data/backups/`. Each gzipped dump is ~20-50MB.
+
+---
+
+## Garmin auth
+
+Uses `cyberjunky/python-garminconnect`, which mimics the mobile-app SSO flow.
+
+- **First login** prompts for MFA (if enabled), saves token to `data/tokens/garmin_tokens.json` (mode 0600)
+- **Subsequent runs** reuse the token, auto-refreshing
+- A full re-login is only needed if the refresh token expires (months) or you change your password
+
+Treat the token file like a password. It's in `.gitignore` by default.
+
+**Rate limiting:** Garmin doesn't publish official limits. Weekly ingest of `--days 7` (a few dozen API calls) is well below anything that gets flagged. Don't hammer it with 1000+ calls/hr and you'll be fine.
+
+---
+
+## Configuring your athlete
+
+Everything personal lives in `config/athlete.yaml`. Edit there, then:
+
+```bash
+tri metrics rebuild       # if thresholds changed (recomputes historical TSS)
+tri plan-next-week        # if schedule / races / volume caps changed
+```
+
+Key sections:
+- `thresholds` — CSS, FTP, run threshold pace (+ `_last_tested` dates)
+- `caps` — hard maxes per sport (won't exceed)
+- `schedule` — hard blocks (school nights), preferred training times, rest day
+- `strength` — gym days, classes
+- `club_workouts` — Run Club Saturday, Tri Club track Tuesday (with conflict flags)
+- `races` — A-race, B-races, C-races
+- `volume_scale` — global multiplier (1.0 = defaults; lower to ~0.85 if weeks feel too heavy)
+
+---
+
+## Troubleshooting
+
+**"Garmin login failed"** — usually MFA. Run any `tri` command and respond to the prompt.
+
+**Token expired** — delete `data/tokens/garmin_tokens.json` and re-run; you'll need MFA again.
+
+**"No fitness data yet"** — run `tri ingest all --days 90 && tri metrics rebuild`.
+
+**Postgres connection refused** — `docker compose ps`. Restart with `docker compose restart`.
+
+**Migration / SQL errors** — DB name is `tri_coach`, user is `tri`. Common stumble.
+
+**`docker compose exec` TTY error** — use `-T` when piping: `docker compose exec -T postgres psql ...`
+
+**Plan says "testing week" when you don't expect** — one of the `_last_tested` dates in `athlete.yaml` is null. Fill it in and re-plan.
+
+---
+
+## Tests
+
+```bash
+pytest tests/ -v
+# 59 tests across ingest, metrics, planner
+```
+
+Run before bundling any code changes.
+
+---
+
+## License / sharing
+
+Personal project, no license. If you fork it for your own training, that's fine — but the workout library, periodization curves, and athlete config are tuned for me. Treat them as a starting point, not gospel.

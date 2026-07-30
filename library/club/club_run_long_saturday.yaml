@@ -1,0 +1,53 @@
+id: club_run_long_saturday
+sport: run
+name: "Run Club long run — Saturday"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Saturday Run Club long run. Group session with multiple route options (6-8 miles typical). The planner treats this as a known weekly commitment when you choose to attend.
+
+phase_fit: [base, build]
+phase_avoid: [peak, taper]
+time_of_week_preference: saturday
+brick_compatible: false
+
+duration_min: 75
+estimated_tss: 60
+
+steps:
+  - kind: main_set
+    name: "Group run"
+    criticality: required
+    duration_sec: 4500
+    intervals:
+      - reps: 1
+        duration_sec: 4500
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Group run. Typical 6-8 miles at conversational pace. Choose shorter route subset group if needed."
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 10
+  has_threshold: threshold_pace
+
+cues:
+  - "Placeholder for the actual group workout."
+  - "Pace likely conversational — don't get pulled into someone else's harder pace."
+  - "Shorter subset routes are fine if 8 miles is too much."
+
+success_criteria:
+  - "Attended (or substitute logged)"
+  - "Stayed in easy zone"
+
+source: "Generic triathlon coaching template"
+tags: [club, placeholder, saturday]
+created: 2026-05-22
+last_modified: 2026-05-22

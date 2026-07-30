@@ -1,0 +1,94 @@
+id: bike_neuro_cadence
+sport: bike
+name: "Cadence development — high RPM drills"
+version: 1
+
+focus: technique
+secondary_focus: [endurance]
+purpose: >
+  Improve cadence. You said you tend toward 85, want 90+. Specific drills to retrain.
+
+phase_fit: [base, build, recovery]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 50
+estimated_tss: 35
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Easy ramp"
+  - kind: main_set
+    name: "Cadence ladder"
+    criticality: required
+    duration_sec: 1800
+    intervals:
+      - reps: 4
+        duration_sec: 60
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.65"
+        rest_sec: 60
+        note: "1 min at 100rpm, 1 min easy. Stay smooth, no bouncing."
+      - reps: 4
+        duration_sec: 60
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.65"
+        rest_sec: 60
+        note: "1 min at 105rpm, 1 min easy"
+      - reps: 4
+        duration_sec: 60
+        intensity: aerobic
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.65"
+        rest_sec: 60
+        note: "1 min at 110rpm if you can, 1 min easy. Form first."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.55"
+        note: "Easy, focus on holding 90rpm steady"
+
+equipment_required: []
+equipment_optional: [power_meter]
+location: [trainer]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 1
+  has_threshold: ftp
+
+cues:
+  - "High cadence = neuromuscular skill. The bouncing means you're going too hard or wrong technique."
+  - "Watch your upper body — should be QUIET. Bouncing = upper body tension."
+  - "Gear DOWN when going to higher cadence. Easy gear, fast spin."
+
+success_criteria:
+  - "Hit 110rpm for at least 30 sec without bouncing"
+  - "Cooldown felt natural at 90rpm"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,132 @@
+id: swim_threshold_ladder
+sport: swim
+name: "Threshold ladder"
+version: 1
+
+focus: threshold
+secondary_focus: [pacing]
+purpose: >
+  Ladder up and down at CSS pace. Tests pacing across different rep lengths.
+
+phase_fit: [build]
+phase_avoid: [base, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 50
+total_distance_m: 2100
+estimated_tss: 65
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    distance_m: 500
+    intervals:
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 20
+        note: "Smooth"
+      - reps: 4
+        distance_m: 50
+        stroke: freestyle
+        intensity: aerobic
+        rest_sec: 15
+        note: "Build"
+  - kind: main_set
+    name: "Ladder at CSS"
+    criticality: required
+    distance_m: 1400
+    intervals:
+      - reps: 1
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 15
+        note: "CSS"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 30
+        note: "CSS"
+      - reps: 1
+        distance_m: 300
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 45
+        note: "CSS"
+      - reps: 1
+        distance_m: 200
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 30
+        note: "CSS"
+      - reps: 1
+        distance_m: 100
+        stroke: freestyle
+        intensity: threshold
+        target:
+          type: pace_per_100
+          value: "{css_pace}"
+          tolerance_sec: 2
+        rest_sec: 30
+        note: "CSS"
+      - reps: 4
+        distance_m: 100
+        stroke: freestyle
+        intensity: easy
+        rest_sec: 15
+        note: "Easy to finish"
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    distance_m: 200
+    intervals:
+      - reps: 1
+        distance_m: 200
+        stroke: choice
+        intensity: easy
+        rest_sec: 0
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+pool_min_length_m: 25
+location: [pool]
+
+prerequisites:
+  recent_swim_volume_m_per_week: 1500
+  has_threshold: css_pace
+  min_continuous_swim_m: 400
+
+cues:
+  - "Same pace per 100 across every rep. The change is duration, not pace."
+  - "The 300 is the test — that's where pacing errors show up."
+
+success_criteria:
+  - "Pace per 100 within 3 sec across all reps"
+  - "300 not slower than 100s"
+
+source: "Common triathlon swim coaching templates"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

@@ -1,0 +1,52 @@
+id: bike_recovery_45
+sport: bike
+name: "Easy spin — 45 min"
+version: 1
+
+focus: recovery
+secondary_focus: []
+purpose: >
+  Active recovery spin. Flush legs, no intensity. Indoor or outdoor.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+estimated_tss: 25
+
+steps:
+  - kind: main_set
+    name: "Easy spin"
+    criticality: required
+    duration_sec: 2700
+    intervals:
+      - reps: 1
+        duration_sec: 2700
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Spin at 50-55% FTP. High cadence (90+ if possible). Easy."
+
+equipment_required: []
+equipment_optional: [trainer, outdoor_bike]
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 0
+  has_threshold: null
+
+cues:
+  - "Easy means easy. If HR climbs above 130, slow down."
+  - "High cadence helps flush legs."
+
+success_criteria:
+  - "RPE ≤ 4 throughout"
+  - "Felt fresher after"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

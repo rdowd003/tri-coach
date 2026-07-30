@@ -1,0 +1,78 @@
+id: bike_threshold_2x20
+sport: bike
+name: "Threshold — 2×20 min"
+version: 1
+
+focus: threshold
+secondary_focus: []
+purpose: >
+  Long threshold intervals. The gold standard FTP builder. Hard, but a cornerstone session.
+
+phase_fit: [build]
+phase_avoid: [base, peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 80
+estimated_tss: 100
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 900
+    intervals:
+      - reps: 1
+        duration_sec: 900
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.60"
+        note: "Ramp"
+  - kind: main_set
+    name: "2×20"
+    criticality: required
+    duration_sec: 3000
+    intervals:
+      - reps: 2
+        duration_sec: 1200
+        intensity: threshold
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.97"
+        rest_sec: 300
+        note: "Hold 95-100% FTP. 5 min easy between."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: ftp_pct
+          value: "{ftp} * 0.50"
+        note: "Easy"
+
+equipment_required: [power_meter]
+equipment_optional: []
+location: [trainer, outdoor]
+
+prerequisites:
+  recent_bike_volume_hours_per_week: 4
+  has_threshold: ftp
+
+cues:
+  - "Classic 2x20 session. The hardest you should be doing regularly."
+  - "Indoor trainer recommended — controlled environment."
+  - "Do not skip the warmup. Start cold and you'll suffer."
+
+success_criteria:
+  - "Both intervals at 95%+ FTP"
+  - "Second within 5% of first"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

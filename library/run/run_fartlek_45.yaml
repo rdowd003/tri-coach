@@ -1,0 +1,73 @@
+id: run_fartlek_45
+sport: run
+name: "Fartlek — unstructured speed play"
+version: 1
+
+focus: vo2
+secondary_focus: [endurance]
+purpose: >
+  Unstructured speed play. Self-directed. Good for variety when you want intensity without a strict structure.
+
+phase_fit: [build]
+phase_avoid: [base, peak, taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 45
+estimated_tss: 50
+
+steps:
+  - kind: warmup
+    name: "Warmup"
+    criticality: required
+    duration_sec: 600
+    intervals:
+      - reps: 1
+        duration_sec: 600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+  - kind: main_set
+    name: "Fartlek play"
+    criticality: required
+    duration_sec: 1800
+    intervals:
+      - reps: 1
+        duration_sec: 1800
+        intensity: threshold
+        note: "30 min of unstructured surges: 'race to that tree', 'hard until the next light pole'. Aim for 8-12 surges of 30 sec to 2 min, varying intensity. Easy in between."
+  - kind: cooldown
+    name: "Cooldown"
+    criticality: recommended
+    duration_sec: 300
+    intervals:
+      - reps: 1
+        duration_sec: 300
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 10
+  has_threshold: threshold_pace
+
+cues:
+  - "Have fun with it. Surges don't need to be planned."
+  - "Mix surge lengths and intensities."
+
+success_criteria:
+  - "At least 8 surges done"
+  - "Felt playful, not grindy"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

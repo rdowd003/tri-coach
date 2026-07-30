@@ -1,0 +1,136 @@
+# Your athlete configuration. This file is the single source of truth for:
+# - thresholds (CSS, FTP, run pace) — used by TSS computation and workout selection
+# - weekly schedule constraints — when you can/can't train
+# - strength preferences — soft constraints with conflict-flagging
+# - race dates — drives the periodizer
+
+athlete:
+  name: "Triathlete"
+  experience: advanced          # beginner | intermediate | advanced
+  strongest_sport: run              # used as a tiebreaker in sport allocation
+  weakest_sport: swim               # gets bias in base phase
+
+# === THRESHOLDS ===
+# All STALE on first run. Run testing week first, then update these.
+# When updated, run `tri metrics rebuild` to recompute historical TSS with the new thresholds.
+thresholds:
+  css_pace_sec_per_100m: 110
+    # 400m: 6:58.6 min, 1:45min/100 pace; 200m: 3:18.6 min, 1:39min/100 pace
+  css_last_tested: 2026-05-25             # YYYY-MM-DD when last tested
+  ftp_w: 220                        # Accidentally did just 30min steady state
+  ftp_last_tested: 2026-05-30
+  threshold_run_pace_sec_per_km: 245    # 4:30/km — placeholder
+    # 1-mile time: 6:05.4 min/mile
+  threshold_run_last_tested: 2026-05-25
+  threshold_hr: 170                 # bpm, used as HR-based TSS fallback
+  max_hr: 202                       # estimated, refine over time
+
+# === WEEKLY SCHEDULE ===
+# Hard blocks (cannot train) and preferences (when training fits well)
+schedule:
+  hard_blocks:
+    - day: tuesday
+      time: evening                 # school
+      hours: "18:30-22:00"
+    - day: thursday
+      time: evening                 # school
+      hours: "18:30-22:00"
+
+  preferred_training_times:
+    weekday_morning: "06:00-08:00"   # before work/school
+    weekday_lunch: "12:00-13:30"
+    weekday_evening: "17:00-20:00"
+    weekend_morning: "07:00-11:00"
+    weekend_afternoon: "14:00-17:00"
+
+  long_session_day: sunday          # default day for long bike or long run
+  recovery_day: friday              # default day for rest or recovery
+
+# === STRENGTH ===
+# Soft preferences with conflict-flagging. The periodizer can suggest skips.
+strength:
+  preferred_days:
+    - day: tuesday
+      time: am
+      class: upper_body
+      duration_min: 50
+      priority: medium              # can be bumped for a higher-leverage session
+    - day: thursday
+      time: am
+      class: lower_body
+      duration_min: 50
+      priority: medium
+
+  alternate_days:                   # if Tue/Thu get bumped, these are fallbacks
+    - day: monday
+      time: am
+      class: full_body
+      duration_min: 50
+    - day: wednesday
+      time: am
+      class: full_body
+      duration_min: 50
+    - day: friday
+      time: am
+      class: full_body
+      duration_min: 50
+
+  # Optional: track workout (high cost, rare swaps only)
+  optional_sessions:
+    - day: tuesday
+      time: am
+      class: track_running
+      duration_min: 60
+      cost: high                    # 'extremely early' — only suggest if really impactful
+      note: "Group track workout — only suggest 2-3x across a 12-week macrocycle"
+
+  rules:
+    max_per_week: 2
+    min_per_week: 1                 # at least one strength session per week even in build
+    avoid_before_quality_swim_hours: 12
+    avoid_after_long_bike_hours: 18
+    phase_overrides:
+      build:
+        max_per_week: 0             # dropping strength now given injury
+      peak:
+        max_per_week: 0
+      taper:
+        max_per_week: 0
+        allow_easy_full_body: false
+
+# === EQUIPMENT ===
+equipment:
+  available:
+    - assioma_power_meter            # bike, both pedals
+    - kickr_smart_trainer
+    - garmin_540_bike_computer
+    - garmin_945_watch
+    - polar_h10_hr_strap             # chest strap, just got it
+    - road_bike_indoor               # on trainer
+    - quintana_roo_xpr               # outdoor bike
+    - pull_buoy
+    - kickboard
+  swim_pool:
+    primary: rec_center_25yd          # placeholder, update with actual
+    available_equipment: [pull_buoy, kickboard]
+    not_allowed: []                   # e.g. [paddles] if pool doesn't allow
+
+# === RACES ===
+races:
+  a_race:
+    name: "USAT Sprint Nationals"
+    date: 2026-08-08
+    distance: sprint                  # sprint | olympic | half | full
+    location: "TBD"
+    priority: A
+  b_races:
+    - name: "Solo broken sprint"
+      date: 2026-07-18
+      distance: sprint
+      type: simulation                # simulation | local_race
+      note: "Pool swim, trainer bike, outdoor run. Not a real race."
+  c_races: []
+
+# === PHASE OVERRIDES ===
+# Tune the default volume curve if 8h/week peak feels wrong. 1.0 = default.
+volume_scale: 1.0

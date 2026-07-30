@@ -1,0 +1,51 @@
+id: run_easy_z2_60
+sport: run
+name: "Easy Z2 — 60 min"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Longer easy run. Use mid-week or as alternative to long run when needed.
+
+phase_fit: [base, build]
+phase_avoid: [taper]
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 60
+estimated_tss: 55
+
+steps:
+  - kind: main_set
+    name: "Easy"
+    criticality: required
+    duration_sec: 3600
+    intervals:
+      - reps: 1
+        duration_sec: 3600
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Easy"
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 8
+  has_threshold: threshold_pace
+
+cues:
+  - "Aerobic base work. Trust the easy pace."
+
+success_criteria:
+  - "No fade in pace"
+  - "RPE 5 or less"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22

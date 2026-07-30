@@ -1,0 +1,44 @@
+# Secrets
+.env
+data/tokens/
+notebooks/
+dev/
+*.pem
+*.key
+
+# Google Calendar (OAuth client secret, cached token, app-created calendar IDs)
+config/google_client_secret.json
+config/google_token.json
+config/google_calendars.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Local data
+data/plans/
+data/exports/
+*.duckdb

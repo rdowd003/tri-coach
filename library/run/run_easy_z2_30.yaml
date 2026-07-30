@@ -1,0 +1,52 @@
+id: run_easy_z2_30
+sport: run
+name: "Easy Z2 — 30 min"
+version: 1
+
+focus: endurance
+secondary_focus: []
+purpose: >
+  Short easy run. Aerobic. Conversational.
+
+phase_fit: [base, build, peak, taper, recovery]
+phase_avoid: []
+time_of_week_preference: any
+brick_compatible: false
+
+duration_min: 30
+estimated_tss: 25
+
+steps:
+  - kind: main_set
+    name: "Easy run"
+    criticality: required
+    duration_sec: 1800
+    intervals:
+      - reps: 1
+        duration_sec: 1800
+        intensity: easy
+        target:
+          type: pace_per_mile
+          value: "{easy_pace}"
+        note: "Truly easy. Conversational. ~1:30 slower than threshold pace."
+
+equipment_required: []
+equipment_optional: []
+location: [outdoor, treadmill]
+
+prerequisites:
+  recent_run_volume_miles_per_week: 0
+  has_threshold: threshold_pace
+
+cues:
+  - "Easy = if breathing is heavy, slow down."
+  - "Better to walk than to over-pace easy runs."
+
+success_criteria:
+  - "RPE ≤ 5"
+  - "Could have run another 30 min"
+
+source: "Generic triathlon coaching template"
+tags: []
+created: 2026-05-22
+last_modified: 2026-05-22
