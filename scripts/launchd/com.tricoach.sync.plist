@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The one scheduled run: Sunday at 6 p.m., sync then plan next week.
+
+  Nothing else is scheduled. There is no daily run and no Notion poll — the Sync button in
+  Notion arrives with Phase 4 step 3. Install instructions: notes/SYNC-SETUP.md
+
+  Weekday 0 is Sunday. Run through `zsh -lc` so $HOME expands and the plist stays portable;
+  sync.sh pins the project directory, the virtualenv and the log, and sets TRI_NON_INTERACTIVE.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tricoach.sync</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/zsh</string>
+        <string>-lc</string>
+        <string>"$HOME/Documents/Development/Sandbox/tri-coach/scripts/sync.sh" --plan-next-week</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>0</integer>
+        <key>Hour</key>
+        <integer>18</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>TRI_NON_INTERACTIVE</key>
+        <string>1</string>
+    </dict>
+
+    <!-- Don't sync on every login/reload; 6 p.m. Sunday is the only trigger. -->
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

@@ -18,6 +18,7 @@ import typer
 
 from tri.commands.plan_week import (
     _maybe_push_calendar,
+    a_race_date_from,
     fetch_recent_volume_and_tsb,
     load_athlete_config,
     monday_of_this_week,
@@ -35,15 +36,6 @@ log = get_logger(__name__)
 
 # Focuses that count as a "quality" session, for netting remaining quality_session_count.
 _QUALITY_FOCUSES = {"threshold", "vo2", "tempo", "speed", "power", "test", "race_prep"}
-
-
-def _a_race_date(config: dict) -> date:
-    a_race = config.get("races", {}).get("a_race", {})
-    raw = a_race.get("date")
-    if not raw:
-        typer.echo("ERROR: No A-race defined in athlete.yaml", err=True)
-        raise typer.Exit(1)
-    return raw if isinstance(raw, date) else datetime.strptime(raw, "%Y-%m-%d").date()
 
 
 def _has_thresholds(config: dict) -> bool:
@@ -221,7 +213,7 @@ def replan_cmd(
 
     # Same periodizer numbers as the original plan, then net out what's done.
     full_targets = periodize_week(
-        today=monday, a_race_date=_a_race_date(config),
+        today=monday, a_race_date=a_race_date_from(config),
         has_thresholds=_has_thresholds(config),
         volume_scale=config.get("volume_scale", 1.0),
     )

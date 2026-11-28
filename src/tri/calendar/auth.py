@@ -12,6 +12,7 @@ from typing import Optional
 
 from tri.calendar import SCOPES
 from tri.logging_setup import get_logger
+from tri.notify import is_interactive, notify
 from tri.settings import get_settings
 
 log = get_logger(__name__)
@@ -57,6 +58,8 @@ def get_credentials(settings=None, *, allow_interactive: bool = True):
 
     allow_interactive=False suppresses the browser flow (for non-setup commands): if no usable
     cached token exists it raises, rather than blocking on a login the user didn't ask for.
+    allow_interactive=True is downgraded automatically when there's no terminal attached, so an
+    unattended run can never hang on a browser; it notifies and raises instead.
     """
     settings = settings or get_settings()
     Request, Credentials, InstalledAppFlow, _ = _require_google_libs()
@@ -81,6 +84,17 @@ def get_credentials(settings=None, *, allow_interactive: bool = True):
             # CalendarAuthError below, which planning already handles by falling back to yaml-only.
             log.warning("Cached token refresh failed (%s); re-authorizing", e)
             creds = None
+
+    if allow_interactive and not is_interactive():
+        # Unattended run (launchd, Shortcut) with no usable token: run_local_server would open a
+        # browser and sit there waiting. Say so once and fail instead.
+        message = (
+            f"Google Calendar needs re-authorizing but this run has no terminal. "
+            f"Run `tri calendar setup` from a terminal to refresh {token_path}."
+        )
+        log.error("%s", message)
+        notify("tri: Google Calendar login needs you", message)
+        raise CalendarAuthError(message)
 
     if not allow_interactive:
         raise CalendarAuthError(

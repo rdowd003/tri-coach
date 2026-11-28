@@ -45,6 +45,19 @@ def load_athlete_config() -> dict:
         return yaml.safe_load(f)
 
 
+def a_race_date_from(config: dict) -> date | None:
+    """The A-race date from athlete.yaml, or None when none is set.
+
+    None is a supported state, not an error: the periodizer plans open-ended base weeks when
+    there's no race (and when the configured race is already past).
+    """
+    a_race = config.get("races", {}).get("a_race", {}) or {}
+    raw = a_race.get("date")
+    if not raw:
+        return None
+    return raw if isinstance(raw, date) else datetime.strptime(str(raw), "%Y-%m-%d").date()
+
+
 def fetch_recent_volume_and_tsb() -> tuple[dict, float | None]:
     """Pull recent 28-day volume averages and current TSB from DB."""
     recent_volume = {"swim_m_per_week": 0.0, "bike_min_per_week": 0.0, "run_mi_per_week": 0.0}
@@ -258,12 +271,7 @@ def _run_plan(
     typer.echo(f"Planning week of {week_start} ({week_start.strftime('%A')})...")
 
     config = load_athlete_config()
-    a_race = config.get("races", {}).get("a_race", {})
-    if not a_race or not a_race.get("date"):
-        typer.echo("ERROR: No A-race defined in athlete.yaml", err=True)
-        raise typer.Exit(1)
-    a_race_date = a_race["date"] if isinstance(a_race["date"], date) else \
-                  datetime.strptime(a_race["date"], "%Y-%m-%d").date()
+    a_race_date = a_race_date_from(config)
 
     project_root = Path(__file__).parent.parent.parent.parent
     output_path = project_root / output if not Path(output).is_absolute() else Path(output)
@@ -307,6 +315,8 @@ def _run_plan(
         test_variant=test_variant,
         force_race_sim=force_race_sim,
     )
+    if not targets.has_race:
+        typer.echo("  No A-race ahead (unset or already past) — planning base-phase weeks")
     typer.echo(f"  Phase: {targets.phase} (week {targets.week_in_phase})")
     if targets.is_race_sim_week:
         typer.echo(f"  → Race-sim week (Saturday will be the sprint-tri simulation)")

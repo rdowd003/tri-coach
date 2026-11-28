@@ -422,7 +422,8 @@ def render_overview(plan: WeekPlan, athlete_config: dict) -> str:
     lines = []
     lines.append(f"# Week of {plan.week_of.isoformat()}")
     lines.append("")
-    lines.append(f"**Phase:** {t.phase.title()} · **Week:** {t.week_in_phase} · **Weeks to A-race:** {t.weeks_to_race}")
+    weeks_out = t.weeks_to_race if t.has_race else "n/a"
+    lines.append(f"**Phase:** {t.phase.title()} · **Week:** {t.week_in_phase} · **Weeks to A-race:** {weeks_out}")
     a_race = athlete_config.get("races", {}).get("a_race", {})
     if a_race:
         lines.append(f"**A-race:** {a_race.get('name', '')}, {a_race.get('date', '')}")

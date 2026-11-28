@@ -1,12 +1,12 @@
 # tri-coach project state
 
-_Rebuilt 2026-11-28 from the code at commit `d9d19fd` and the project chat history. The earlier copy of this file was lost before the first commit._
+_Rebuilt 2026-11-28 from the code at commit `d9d19fd` and the project chat history. The earlier copy of this file was lost before the first commit. Updated 2026-11-28 for Phase 4 step 2._
 
 ## Where things stand
 
-Phases 1, 1.5 and 2 are complete. Phase 3 stopped after steps 1, 2, 2.5, 3 and 6. Phase 4 is specified in `notes/PHASE-4-SPEC.md` and its step 1 (housekeeping) is the change that added this file.
+Phases 1, 1.5 and 2 are complete. Phase 3 stopped after steps 1, 2, 2.5, 3 and 6. Phase 4 is specified in `notes/PHASE-4-SPEC.md`; steps 1 (housekeeping) and 2 (sync command) are done. Step 3 (the Notion Sessions database) is next.
 
-The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has passed, and no 2027 race is planned. A past race date currently makes every week plan as `race_week`, so Phase 4 step 2 adds a no-race mode. A placeholder date more than 7 weeks out is the workaround until then.
+The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has passed, and no 2027 race is planned. The planner now handles that directly — an unset or past race plans base-phase weeks on a 4-week rotation. The placeholder-date workaround is no longer needed, and `athlete.yaml` needs no edit.
 
 ## What is built
 
@@ -21,7 +21,11 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 | `tri replan` with `--as-of`, `--missed`, `--free`, `--busy`, `--update-past` | Working | `commands/replan.py` |
 | Google Calendar push, auth recovery, past-day freeze | Working | `src/tri/calendar/` |
 | Calendar read of `[free]` / `[blocked]` all-day events | Working | `calendar/availability.py` |
-| Session tags and plan-to-actual reconcile | Working, tag required | `planner/ids.py`, `plan_store.reconcile_status` |
+| Session tags and plan-to-actual reconcile | Working, tag optional | `planner/ids.py`, `plan_store.reconcile_status` |
+| No-race mode (base weeks when the A-race is unset or past) | Working | `planner/periodizer.py` |
+| `tri sync` — ingest, reconcile, conditional rebuild, calendar push, `plan_runs` row | Working | `commands/sync.py` |
+| Unattended auth: MFA and Google browser flow refused without a terminal | Working | `src/tri/notify.py`, `ingest/garmin_client.py`, `calendar/auth.py` |
+| Sunday 18:00 launchd job and menu-bar Shortcut | Written, not installed | `scripts/sync.sh`, `scripts/launchd/`, `notes/SYNC-SETUP.md` |
 
 ## What is not built
 
@@ -30,12 +34,14 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 - Push of structured workouts to the Garmin watch. Now Phase 4 step 4.
 - Any UI, agent, Notion or Zwift integration. All Phase 4.
 - `--pin`, `--no-strength`, `tri move`, `tri set-threshold`, the iOS check-in Shortcut. Never started.
+- Automatic replan inside sync. The stage detects skipped/moved sessions and reports them; proposing and applying a replan needs the Notion approval flow from step 3.
+- Sync's Notion pull/push and Garmin workout push. Stubs that report which step owns them.
 
 ## Baseline facts
 
 - Database `tri_coach`, user `tri`, Postgres 16 in Docker. Migrated through 007.
 - Python 3.12, virtualenv in `.venv/`.
-- 213 tests collected. On a machine without Postgres, 193 pass and 20 skip (17 database tests, 3 notebook tests).
+- 287 tests collected, all passing with Postgres up. Without Postgres, 254 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
 - `garminconnect` 0.3.x already exposes workout upload and scheduling calls.
 - `notebooks/`, `data/`, `.env` and the Google token files are gitignored.
 
@@ -44,6 +50,10 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 These were decided in earlier sessions and should not be reopened without a reason.
 
 **Tagging and completion.** The tag in a Garmin activity note is `[id:p<code>]` for done as planned, `[id:pv<code>]` for done but varied, and `[custom]` for an intentional off-plan activity. `[custom]` never completes a planned slot. The code is 7 characters, 6 hashed from plan id, day and sport plus 1 checksum. Legacy `[plan:...]` tags still parse. Reconcile matches an activity to the slot, so deviating from the prescription still counts as done.
+
+**Tagless matching (step 2).** Pasting a tag is now optional. A planned swim, bike or run is completed by an unclaimed *untagged* activity of the same sport on the same date; a brick needs both a bike and a run. A tag still wins when present, and any tagged activity — `[custom]` or a tag naming another slot — is ineligible for tagless matching, so an activity the athlete has already labelled can't be poached. Several same-sport slots on one day take activities earliest-first. An activity is claimed once: claims seed from what the plan already recorded, so re-running reconcile can't double-assign.
+
+**Unattended runs.** `is_interactive()` (tty check, overridable with `TRI_NON_INTERACTIVE=1`) gates every prompt. Without a terminal, a Garmin MFA prompt and the Google browser flow both notify and raise instead of blocking; sync aborts at ingest so the plan is left untouched. The notification is posted by the auth layer, and sync doesn't duplicate it.
 
 **Availability.** The tri-coach calendar is write-mostly. Planning reads back only all-day `[free]` and `[blocked]` events, and `[blocked]` wins a collision. Timed events and other calendars are ignored.
 
@@ -57,14 +67,27 @@ These were decided in earlier sessions and should not be reopened without a reas
 
 **Phase 4 choices.** Notion is the interactive surface and nothing is hosted. Sync is manual to start, triggered by a Notion button or a Mac Shortcut, with one scheduled run on Sunday evening. Garmin is contacted only during a sync. Replans wait for the owner's approval in Notion until automatic replans are switched on. The watch is a Forerunner 945 and Zwift runs on an iPad.
 
+**Sync triggers (2026-11-28).** `tri sync` syncs only; it never plans a week. The Sunday 18:00 launchd job runs `tri sync` and then `tri plan-next-week`, in that order, so the plan is built on data just pulled — and plans even if sync failed, rather than leaving Monday with no plan. The menu-bar Shortcut runs `tri sync` alone. That is the only schedule: no daily run, and no 15-minute Notion poll until step 3 needs one.
+
 ## Known issues
 
 - Feel, RPE and notes are ingested from Garmin but the planner does not read them.
-- `tri match` treats any well-formed tag as matched without checking that the slot exists.
+- `tri match` treats any well-formed tag as matched without checking that the slot exists, and does not know about tagless matching — `tri sync` is the accurate view of completion now.
 - The swim selector logs a WARNING when a fallback succeeds. It should be DEBUG or INFO.
 - 174 of 203 swim intervals have no pace target, which limits what a watch push can show for swims.
+- Tagless matching pairs same-sport sessions by start time, not by which workout was actually done. Two runs on one day could be attributed to the wrong slots; a tag on either fixes it.
+- The no-race base rotation is keyed to the ISO week number, so a 53-week ISO year stretches one cycle to five weeks at the year boundary.
 
-## Fixed in this change
+## Fixed in Phase 4 step 1
 
 - Run pace targets rendered per-km values with a `/mi` suffix ("4:05 + 0:15/mi"). `{threshold_pace}` now follows the unit of the target, and offsets collapse to one pace ("6:49/mi").
 - Three notebook tests failed on a fresh clone because `notebooks/` is gitignored. They now skip when the notebook is absent.
+
+## Built in Phase 4 step 2
+
+- **No-race mode.** `periodizer.plan_week` takes an optional `a_race_date`; unset or past means base phase, with `week_in_phase` from the ISO week instead of counting back from a race. `WeeklyTargets.has_race` renders as `Weeks to A-race: n/a`. `plan-week`/`replan` no longer exit without a race and share one `a_race_date_from(config)` helper.
+- **Tagless matching** in `plan_store.reconcile_status`, with the sport read from `derived.activity_sport` (falling back to mapping `activity_type` when it isn't derived yet).
+- **`tri sync`**, nine reported stages. Metrics and analytics rebuild only when the ingest window's content hash changed — a hash, not a timestamp, because the activity upsert bumps `updated_at` on every run. Reconcile covers last week's plan as well as this week's, since it only touches days before `as_of`. Every run writes a `planning.plan_runs` row, failures included.
+- **`src/tri/notify.py`** — `is_interactive()` and best-effort macOS notifications.
+- **Sunday 18:00 launchd plist, the `scripts/sync.sh` wrapper, and `notes/SYNC-SETUP.md`** (install steps plus the pinned-Shortcut recipe). The plist is written but not installed; `launchctl bootstrap` is the owner's step.
+- 74 new tests. `tests/test_auth.py::test_dead_token_interactive_reauths_via_browser` now declares a tty, since the browser flow requires one.

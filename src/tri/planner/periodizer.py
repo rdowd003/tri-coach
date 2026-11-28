@@ -45,6 +45,7 @@ class WeeklyTargets:
     is_race_sim_week: bool = False
     test_variant: str = "short"
     weeks_to_race: int = 0
+    has_race: bool = True
 
 
 def weeks_until(target_date: date, today: date) -> int:
@@ -63,9 +64,19 @@ def phase_for_weeks_out(weeks_out: int) -> str:
     return "base"
 
 
+def base_week_in_phase(today: date) -> int:
+    """Position in the 4-week base rotation when there's no race to count back from.
+
+    Anchored to the ISO week number so consecutive weeks progress 1→2→3→4 (three building
+    weeks then a recovery week) and the same week always resolves the same way. A 53-week ISO
+    year stretches one cycle to five weeks at the boundary; harmless for open-ended base work.
+    """
+    return ((today.isocalendar()[1] - 1) % 4) + 1
+
+
 def plan_week(
     today: date,
-    a_race_date: date,
+    a_race_date: Optional[date] = None,
     has_thresholds: bool = False,
     volume_scale: float = 1.0,
     recent_tsb: Optional[float] = None,
@@ -73,8 +84,12 @@ def plan_week(
     test_variant: str = "short",
     force_race_sim: bool = False,
 ) -> WeeklyTargets:
-    weeks_out = max(0, weeks_until(a_race_date, today))
-    phase = phase_for_weeks_out(weeks_out)
+    # No-race mode: an unset or already-past A-race means there is nothing to count back from,
+    # so the week is open-ended base work. Without this, a past date clamps to zero weeks out
+    # and every week would plan as race_week.
+    has_race = a_race_date is not None and weeks_until(a_race_date, today) >= 0
+    weeks_out = max(0, weeks_until(a_race_date, today)) if has_race else 0
+    phase = phase_for_weeks_out(weeks_out) if has_race else "base"
 
     # Race sim takes priority over testing logic — if user forces both, sim wins
     if force_race_sim:
@@ -91,7 +106,9 @@ def plan_week(
         else:
             phase_for_logic = phase
             if phase == "base":
-                week_in_phase = ((11 - weeks_out) % 4) + 1
+                week_in_phase = (
+                    ((11 - weeks_out) % 4) + 1 if has_race else base_week_in_phase(today)
+                )
             elif phase == "build":
                 week_in_phase = ((7 - weeks_out) % 4) + 1
             elif phase == "peak":
@@ -124,6 +141,11 @@ def plan_week(
             f"Testing week ({test_variant} variant). Re-establish CSS, FTP, and run threshold "
             f"before real periodization begins."
         )
+    if not has_race:
+        notes.append(
+            "No A-race on the calendar — planning open-ended base weeks on a 4-week rotation. "
+            "Set races.a_race in athlete.yaml to periodize toward a date."
+        )
     if is_recovery:
         notes.append("Recovery week: volume drops ~30%. Don't compensate by going harder.")
     if not is_race_sim_week:
@@ -149,4 +171,5 @@ def plan_week(
         is_race_sim_week=is_race_sim_week,
         test_variant=test_variant,
         weeks_to_race=weeks_out,
+        has_race=has_race,
     )

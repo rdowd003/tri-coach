@@ -39,9 +39,14 @@ def test_dead_token_noninteractive_degrades_cleanly(tmp_path):
             get_credentials(settings, allow_interactive=False)
 
 
-def test_dead_token_interactive_reauths_via_browser(tmp_path):
+def test_dead_token_interactive_reauths_via_browser(tmp_path, monkeypatch):
     """Interactive callers (setup/push) recover automatically: the failed refresh falls through to
-    the browser flow, which returns and saves a fresh token — no manual token deletion needed."""
+    the browser flow, which returns and saves a fresh token — no manual token deletion needed.
+
+    The browser flow now also requires a terminal (Phase 4 step 2), so say there is one —
+    pytest's captured streams aren't ttys. See test_non_interactive.py for the launchd case.
+    """
+    monkeypatch.setattr("tri.calendar.auth.is_interactive", lambda: True)
     settings = _settings(tmp_path)
     settings.google_client_secret_path.write_text("{}")  # exists → past the missing-secret guard
 

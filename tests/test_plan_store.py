@@ -44,7 +44,13 @@ def _day(name: str) -> date:
 
 
 def _insert_activity(db, activity_id: int, day: date, activity_type: str,
-                     planned_workout_id: str | None) -> None:
+                     planned_workout_id: str | None, hour: int = 7,
+                     sport: str | None = None) -> None:
+    """Insert a raw.activities row; `sport` also writes the derived.activity_sport row.
+
+    Leaving `sport` None mirrors an activity whose sport hasn't been derived yet — matching
+    falls back to mapping activity_type.
+    """
     db.execute(text("""
         INSERT INTO raw.activities (
             activity_id, activity_type, start_time_local, start_time_gmt,
@@ -55,9 +61,13 @@ def _insert_activity(db, activity_id: int, day: date, activity_type: str,
     """), {
         "id": activity_id,
         "atype": activity_type,
-        "ts": datetime.combine(day, datetime.min.time()).replace(hour=7),
+        "ts": datetime.combine(day, datetime.min.time()).replace(hour=hour),
         "pwid": planned_workout_id,
     })
+    if sport is not None:
+        db.execute(text("""
+            INSERT INTO derived.activity_sport (activity_id, sport) VALUES (:id, :sport)
+        """), {"id": activity_id, "sport": sport})
 
 
 def _make_plan(sample_workout) -> WeekPlan:
@@ -303,6 +313,208 @@ def test_reconcile_ignores_future_sessions(db, sample_workout):
 
     stored = plan_store.load_plan(PLAN_ID, session=db)
     assert all(s.status == "planned" for s in stored)
+
+
+# === Tagless matching (Phase 4 step 2) ===
+
+def _plan_with(sessions) -> WeekPlan:
+    return WeekPlan(week_of=MONDAY, targets=None, sessions=sessions)
+
+
+def _swim_slot(sample_workout, day="wednesday", time_of_day="pm"):
+    return PlannedSession(day=day, day_date=_day(day), time_of_day=time_of_day,
+                          sport="swim", workout=sample_workout)
+
+
+def test_reconcile_tagless_same_sport_completes(db, sample_workout):
+    """An untagged swim on the planned day completes the planned swim — no tag pasted."""
+    plan_store.save_plan(_make_plan(sample_workout), session=db)
+    _insert_activity(db, 2001, _day("wednesday"), "lap_swimming", None, sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    swim = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "swim")
+    assert swim.status == "completed"
+    assert swim.actual_activity_id == "2001"
+    assert swim.varied is False  # varied now comes from Notion status, not a tagless match
+
+
+def test_reconcile_tagless_requires_same_sport(db, sample_workout):
+    """An untagged ride does not complete a planned swim."""
+    plan_store.save_plan(_make_plan(sample_workout), session=db)
+    _insert_activity(db, 2002, _day("wednesday"), "cycling", None, sport="bike")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    swim = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "swim")
+    assert swim.status == "skipped"
+    assert swim.actual_activity_id is None
+
+
+def test_reconcile_tagless_uses_derived_sport(db, sample_workout):
+    """Sport comes from derived.activity_sport, so an odd Garmin activity_type still matches."""
+    plan_store.save_plan(_make_plan(sample_workout), session=db)
+    _insert_activity(db, 2003, _day("wednesday"), "open_water_swimming", None, sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    swim = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "swim")
+    assert swim.status == "completed"
+    assert swim.actual_activity_id == "2003"
+
+
+def test_reconcile_tag_wins_over_untagged_activity(db, sample_workout):
+    """With both on the day, the tagged activity claims the slot even though it started later."""
+    plan_store.save_plan(_make_plan(sample_workout), session=db)
+    code = slot_code(PLAN_ID, "wednesday", "swim")
+    _insert_activity(db, 2004, _day("wednesday"), "lap_swimming", None, hour=6, sport="swim")
+    _insert_activity(db, 2005, _day("wednesday"), "lap_swimming", f"pv{code}", hour=18, sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    swim = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "swim")
+    assert swim.actual_activity_id == "2005"
+    assert swim.varied is True  # the pv tag still carries the varied flag
+
+
+def test_reconcile_tagless_skips_activity_tagged_for_another_slot(db, sample_workout):
+    """A tag naming a different slot is the athlete having already said what that activity was."""
+    plan_store.save_plan(_make_plan(sample_workout), session=db)
+    other_code = slot_code(PLAN_ID, "thursday", "swim")
+    _insert_activity(db, 2006, _day("wednesday"), "lap_swimming", f"p{other_code}", sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    swim = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "swim")
+    assert swim.status == "skipped"
+
+
+def test_reconcile_tagless_claims_each_activity_once(db, sample_workout):
+    """Two same-sport slots on one day take one activity each, earliest first."""
+    plan_store.save_plan(_plan_with([
+        _swim_slot(sample_workout, time_of_day="am"),
+        _swim_slot(sample_workout, time_of_day="pm"),
+    ]), session=db)
+    _insert_activity(db, 2007, _day("wednesday"), "lap_swimming", None, hour=6, sport="swim")
+    _insert_activity(db, 2008, _day("wednesday"), "lap_swimming", None, hour=19, sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    stored = plan_store.load_plan(PLAN_ID, session=db)
+    assert all(s.status == "completed" for s in stored)
+    assert {s.actual_activity_id for s in stored} == {"2007", "2008"}
+
+
+def test_reconcile_tagless_one_activity_two_slots(db, sample_workout):
+    """One swim can't complete two planned swims — the second is honestly skipped."""
+    plan_store.save_plan(_plan_with([
+        _swim_slot(sample_workout, time_of_day="am"),
+        _swim_slot(sample_workout, time_of_day="pm"),
+    ]), session=db)
+    _insert_activity(db, 2009, _day("wednesday"), "lap_swimming", None, sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    stored = plan_store.load_plan(PLAN_ID, session=db)
+    assert sorted(s.status for s in stored) == ["completed", "skipped"]
+
+
+def test_reconcile_does_not_reclaim_an_already_matched_activity(db, sample_workout):
+    """A second reconcile pass can't hand an activity already recorded to another slot."""
+    plan_store.save_plan(_plan_with([
+        _swim_slot(sample_workout, time_of_day="am"),
+        _swim_slot(sample_workout, time_of_day="pm"),
+    ]), session=db)
+    _insert_activity(db, 2010, _day("wednesday"), "lap_swimming", None, sport="swim")
+
+    # First pass: one slot completes, one is skipped. Re-open the skipped slot (as a replan
+    # would) and reconcile again — the activity is already spoken for.
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+    db.execute(text("""
+        UPDATE planning.planned_sessions SET status = 'planned'
+        WHERE plan_id = :pid AND status = 'skipped'
+    """), {"pid": PLAN_ID})
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    stored = plan_store.load_plan(PLAN_ID, session=db)
+    assert sorted(s.status for s in stored) == ["completed", "skipped"]
+    assert [s.actual_activity_id for s in stored if s.status == "completed"] == ["2010"]
+
+
+def test_reconcile_brick_needs_bike_and_run(db):
+    """A brick slot completes only when both legs are there; the bike is the recorded activity."""
+    plan_store.save_plan(_plan_with([
+        PlannedSession(day="saturday", day_date=_day("saturday"), time_of_day="am",
+                       sport="brick", is_race_sim=True, note="RACE SIMULATION"),
+    ]), session=db)
+    _insert_activity(db, 2011, _day("saturday"), "cycling", None, hour=9, sport="bike")
+    _insert_activity(db, 2012, _day("saturday"), "running", None, hour=10, sport="run")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("sunday"), session=db)
+
+    brick = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "brick")
+    assert brick.status == "completed"
+    assert brick.actual_activity_id == "2011"
+
+
+def test_reconcile_brick_bike_only_is_skipped(db):
+    plan_store.save_plan(_plan_with([
+        PlannedSession(day="saturday", day_date=_day("saturday"), time_of_day="am",
+                       sport="brick", note="brick"),
+    ]), session=db)
+    _insert_activity(db, 2013, _day("saturday"), "cycling", None, sport="bike")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("sunday"), session=db)
+
+    brick = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "brick")
+    assert brick.status == "skipped"
+    assert brick.actual_activity_id is None
+
+
+def test_reconcile_brick_legs_are_both_claimed(db):
+    """Both brick legs are consumed, so a same-day run slot can't also claim the brick's run."""
+    plan_store.save_plan(_plan_with([
+        PlannedSession(day="saturday", day_date=_day("saturday"), time_of_day="am",
+                       sport="brick", note="brick"),
+        PlannedSession(day="saturday", day_date=_day("saturday"), time_of_day="pm",
+                       sport="run", workout=None),
+    ]), session=db)
+    _insert_activity(db, 2014, _day("saturday"), "cycling", None, hour=9, sport="bike")
+    _insert_activity(db, 2015, _day("saturday"), "running", None, hour=10, sport="run")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("sunday"), session=db)
+
+    stored = {s.sport: s for s in plan_store.load_plan(PLAN_ID, session=db)}
+    assert stored["brick"].status == "completed"
+    assert stored["run"].status == "skipped"
+
+
+def test_reconcile_brick_matches_by_tag_alone(db):
+    """A tagged brick activity completes the slot without needing both legs logged separately."""
+    plan_store.save_plan(_plan_with([
+        PlannedSession(day="saturday", day_date=_day("saturday"), time_of_day="am",
+                       sport="brick", note="brick"),
+    ]), session=db)
+    code = slot_code(PLAN_ID, "saturday", "brick")
+    _insert_activity(db, 2016, _day("saturday"), "cycling", f"p{code}", sport="bike")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("sunday"), session=db)
+
+    brick = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "brick")
+    assert brick.status == "completed"
+    assert brick.actual_activity_id == "2016"
+
+
+def test_reconcile_custom_activity_is_never_tagless_matched(db, sample_workout):
+    """[custom] stays off-limits to tagless matching, not just to the tag pass."""
+    plan_store.save_plan(_make_plan(sample_workout), session=db)
+    _insert_activity(db, 2017, _day("wednesday"), "lap_swimming", CUSTOM_SENTINEL, sport="swim")
+
+    plan_store.reconcile_status(PLAN_ID, as_of=_day("thursday"), session=db)
+
+    swim = next(s for s in plan_store.load_plan(PLAN_ID, session=db) if s.sport == "swim")
+    assert swim.status == "skipped"
 
 
 def test_save_stamps_short_id_and_run_link(db, sample_workout):

@@ -11,6 +11,7 @@ from tri.commands import (
     plan_week,
     replan,
     status,
+    sync,
     today,
     weight,
 )
@@ -35,6 +36,7 @@ app.command("plan-week")(plan_week.plan_week_cmd)
 app.command("plan-this-week")(plan_week.plan_this_week_cmd)
 app.command("plan-next-week")(plan_week.plan_next_week_cmd)
 app.command("replan")(replan.replan_cmd)
+app.command("sync")(sync.sync_cmd)
 
 
 @app.callback()

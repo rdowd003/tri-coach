@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from tri.db import db_session
 from tri.logging_setup import get_logger
-from tri.planner.ids import interpret_stored, slot_code
+from tri.planner.ids import ParsedTag, interpret_stored, slot_code
 from tri.planner.scheduler import PlannedSession, WeekPlan, session_key_for
 
 log = get_logger(__name__)
@@ -241,15 +241,21 @@ def reconcile_status(plan_id: str, as_of: date, session: Optional[Session] = Non
     """Mark past 'planned' sessions completed/skipped from what's actually in raw.activities.
 
     Only touches sessions with day_date < as_of and status='planned':
-      - workout-backed (swim/bike/run/brick): completed if an activity on that date carries
-        this slot's id tag — [id:p<code>] or [id:pv<code>] where code == short_id, or a legacy
-        [plan:] tag matching the session key / library workout id. An [id:pv...] tag also flags
-        the session 'varied' (did the session, workout deviated). A [custom] tag marks an
-        intentional off-plan activity and does NOT complete a planned slot — so swapping in an
-        unrelated activity leaves the planned session honestly 'skipped'.
+      - workout-backed (swim/bike/run): completed if an activity on that date either carries
+        this slot's id tag or — tagless matching, Phase 4 step 2 — is an unclaimed *untagged*
+        activity of the same sport. A tag wins when present: [id:p<code>] / [id:pv<code>] where
+        code == short_id, or a legacy [plan:] tag matching the session key / library workout id.
+        An [id:pv...] tag also flags the session 'varied' (did the session, workout deviated).
+        A [custom] tag marks an intentional off-plan activity and never completes a planned
+        slot, so swapping in an unrelated activity leaves the planned session honestly 'skipped'.
+      - brick: needs both an unclaimed bike and an unclaimed run that date; the bike is recorded
+        as the matched activity. Only one of the two → 'skipped'.
       - strength: completed if any activity on that date is a strength type (date+type match,
         no tag needed).
       - rest: completed once the date has passed (the "plan" was to do nothing).
+
+    An activity is only ever claimed by one session: claims start from what this plan already
+    recorded, so a second reconcile pass can't hand one activity to a second same-sport slot.
     """
     with _session_scope(session) as sess:
         pending = sess.execute(text("""
@@ -259,27 +265,38 @@ def reconcile_status(plan_id: str, as_of: date, session: Optional[Session] = Non
             ORDER BY day_date, time_of_day
         """), {"plan_id": plan_id, "as_of": as_of}).mappings().all()
 
-        # Track activities already claimed by an earlier session on the same day so two planned
-        # sessions don't both grab the same activity.
-        claimed: set[str] = set()
+        # Activities already spoken for: those stamped on this plan's completed sessions by an
+        # earlier run, plus whatever this pass assigns. Per-plan is enough — ISO-week plans don't
+        # share dates, so no other plan can be holding an activity from this week.
+        claimed: set[str] = {
+            str(a) for (a,) in sess.execute(text("""
+                SELECT actual_activity_id FROM planning.planned_sessions
+                WHERE plan_id = :plan_id AND actual_activity_id IS NOT NULL
+            """), {"plan_id": plan_id}).all()
+        }
 
         for row in pending:
             if row["is_rest"]:
                 _set_status(sess, row["id"], "completed", None)
                 continue
 
+            acts = _activities_on(sess, row["day_date"])
+            varied = False
+
             if row["is_strength"]:
-                act_id = _find_strength_activity(sess, row["day_date"], claimed)
-                varied = False
+                act_ids = _find_strength_activity(acts, claimed)
+            elif row["sport"] == "brick":
+                act_ids = _find_brick_activities(acts, row["short_id"], row["session_key"],
+                                                 row["workout_id"], claimed)
             else:
-                act_id, varied = _find_matching_activity(
-                    sess, row["day_date"], row["short_id"], row["session_key"],
+                act_ids, varied = _find_matching_activity(
+                    acts, row["sport"], row["short_id"], row["session_key"],
                     row["workout_id"], claimed
                 )
 
-            if act_id is not None:
-                claimed.add(act_id)
-                _set_status(sess, row["id"], "completed", act_id, varied)
+            if act_ids:
+                claimed.update(act_ids)
+                _set_status(sess, row["id"], "completed", act_ids[0], varied)
             else:
                 _set_status(sess, row["id"], "skipped", None)
 
@@ -293,50 +310,130 @@ def _set_status(sess: Session, row_id: int, status: str, activity_id: Optional[s
     """), {"status": status, "activity_id": activity_id, "varied": varied, "id": row_id})
 
 
-def _find_matching_activity(
-    sess: Session, day: date, short_id: Optional[str], session_key: Optional[str],
-    workout_id: Optional[str], claimed: set[str]
-) -> tuple[Optional[str], bool]:
-    """Return (activity_id, varied) of an activity on `day` whose tag identifies this slot.
+@dataclass(frozen=True)
+class _Activity:
+    """One raw.activities row, reduced to what matching needs."""
+
+    activity_id: str
+    activity_type: str
+    sport: Optional[str]          # normalized: swim | bike | run | strength | other
+    tag: Optional[ParsedTag]      # parsed planned_workout_id; None when untagged
+
+
+def _sport_from_type(activity_type: Optional[str]) -> Optional[str]:
+    """Normalized sport for an activity whose derived.activity_sport row isn't computed yet."""
+    if not activity_type:
+        return None
+    from tri.ingest.activities import SPORT_MAPPING  # deferred: keeps garmin deps off this import
+    mapped = SPORT_MAPPING.get(activity_type.lower())
+    return mapped[0] if mapped else None
+
+
+def _activities_on(sess: Session, day: date) -> list[_Activity]:
+    """Every activity on `day`, earliest first, with its sport and parsed tag resolved."""
+    rows = sess.execute(text("""
+        SELECT a.activity_id, a.activity_type, a.planned_workout_id, s.sport
+        FROM raw.activities a
+        LEFT JOIN derived.activity_sport s ON s.activity_id = a.activity_id
+        WHERE DATE(a.start_time_local) = :day
+        ORDER BY a.start_time_local
+    """), {"day": day}).mappings().all()
+    return [
+        _Activity(
+            activity_id=str(r["activity_id"]),
+            activity_type=r["activity_type"],
+            sport=r["sport"] or _sport_from_type(r["activity_type"]),
+            tag=interpret_stored(r["planned_workout_id"]),
+        )
+        for r in rows
+    ]
+
+
+def _tag_identifies_slot(
+    act: _Activity, short_id: Optional[str], legacy_keys: set[str]
+) -> Optional[bool]:
+    """Whether `act`'s tag names this slot; returns the varied flag, or None for no match.
 
     A tag identifies the slot when it is:
       - an [id:p<code>] / [id:pv<code>] tag whose code equals this slot's short_id — the current
         form; pv additionally means the workout was varied;
       - a legacy [plan:<key>] tag matching the session key or library workout_id.
-    A [custom] tag is intentional off-plan and never completes a planned slot. Returns
-    (None, False) when nothing matches.
+    A [custom] tag is intentional off-plan and never completes a planned slot.
+    """
+    parsed = act.tag
+    if parsed is None or parsed.kind == "custom":
+        return None
+    if parsed.kind in ("planned", "variant") and short_id and parsed.code == short_id:
+        return parsed.varied
+    if parsed.kind == "legacy" and parsed.legacy_key in legacy_keys:
+        return False
+    return None
+
+
+def _find_matching_activity(
+    acts: list[_Activity], sport: str, short_id: Optional[str], session_key: Optional[str],
+    workout_id: Optional[str], claimed: set[str]
+) -> tuple[list[str], bool]:
+    """Return ([activity_id], varied) for the activity that completes this slot, or ([], False).
+
+    Tag first: an unclaimed activity whose tag names this slot wins outright, wherever it sits
+    in the day. Failing that, tagless matching takes the earliest unclaimed *untagged* activity
+    of the same sport — the Phase 4 step 2 rule that removes the need to paste a tag at all.
+
+    Only untagged activities are eligible for the tagless pass. A tag that names some other slot
+    (or [custom]) is the athlete having already said what that activity was, so this slot can't
+    poach it.
     """
     legacy_keys = {t for t in (session_key, workout_id) if t is not None}
-    rows = sess.execute(text("""
-        SELECT activity_id, planned_workout_id
-        FROM raw.activities
-        WHERE DATE(start_time_local) = :day AND planned_workout_id IS NOT NULL
-        ORDER BY start_time_local
-    """), {"day": day}).mappings().all()
-    for r in rows:
-        aid = str(r["activity_id"])
-        if aid in claimed:
+
+    for act in acts:
+        if act.activity_id in claimed:
             continue
-        parsed = interpret_stored(r["planned_workout_id"])
-        if parsed is None or parsed.kind == "custom":
-            continue
-        if parsed.kind in ("planned", "variant") and short_id and parsed.code == short_id:
-            return aid, parsed.varied
-        if parsed.kind == "legacy" and parsed.legacy_key in legacy_keys:
-            return aid, False
-    return None, False
+        varied = _tag_identifies_slot(act, short_id, legacy_keys)
+        if varied is not None:
+            return [act.activity_id], varied
+
+    untagged = _first_untagged(acts, sport, claimed)
+    return ([untagged], False) if untagged else ([], False)
 
 
-def _find_strength_activity(sess: Session, day: date, claimed: set[str]) -> Optional[str]:
-    """Return the activity_id of a strength-type activity on `day` (date+type match)."""
-    rows = sess.execute(text("""
-        SELECT activity_id
-        FROM raw.activities
-        WHERE DATE(start_time_local) = :day AND activity_type = ANY(:types)
-        ORDER BY start_time_local
-    """), {"day": day, "types": list(STRENGTH_ACTIVITY_TYPES)}).mappings().all()
-    for r in rows:
-        aid = str(r["activity_id"])
-        if aid not in claimed:
-            return aid
+def _first_untagged(acts: list[_Activity], sport: str, claimed: set[str]) -> Optional[str]:
+    """The earliest unclaimed, untagged activity of `sport` on the day."""
+    for act in acts:
+        if act.activity_id in claimed or act.tag is not None:
+            continue
+        if act.sport == sport:
+            return act.activity_id
     return None
+
+
+def _find_brick_activities(
+    acts: list[_Activity], short_id: Optional[str], session_key: Optional[str],
+    workout_id: Optional[str], claimed: set[str]
+) -> list[str]:
+    """Activity ids completing a brick slot: a tagged match, or else both a bike and a run.
+
+    A brick is only done if both legs are: a lone ride (or a lone run) leaves the slot 'skipped'.
+    Both activities are claimed; the bike is returned first, so it's the one recorded as the
+    matched activity.
+    """
+    legacy_keys = {t for t in (session_key, workout_id) if t is not None}
+    for act in acts:
+        if act.activity_id in claimed:
+            continue
+        if _tag_identifies_slot(act, short_id, legacy_keys) is not None:
+            return [act.activity_id]
+
+    bike = _first_untagged(acts, "bike", claimed)
+    run = _first_untagged(acts, "run", claimed | ({bike} if bike else set()))
+    return [bike, run] if bike and run else []
+
+
+def _find_strength_activity(acts: list[_Activity], claimed: set[str]) -> list[str]:
+    """The first unclaimed strength-type activity on the day (date+type match, tag ignored)."""
+    for act in acts:
+        if act.activity_id in claimed:
+            continue
+        if act.activity_type and act.activity_type.lower() in STRENGTH_ACTIVITY_TYPES:
+            return [act.activity_id]
+    return []
