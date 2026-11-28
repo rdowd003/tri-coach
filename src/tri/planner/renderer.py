@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -16,11 +17,31 @@ from tri.planner.ids import slot_code
 log = get_logger(__name__)
 
 
-def _resolve_target_value(target_value: str, athlete_config: dict) -> str:
+_PACE_EXPR_RE = re.compile(r"^\s*(\d+):(\d{2})\s*([+-])\s*(?:(\d+):(\d{2})|(\d+))\s*$")
+
+
+def _eval_pace_expr(expr: str) -> str | None:
+    """Collapse 'M:SS +/- M:SS' or 'M:SS +/- N' (seconds) into a single 'M:SS'. None if no match."""
+    m = _PACE_EXPR_RE.match(expr)
+    if not m:
+        return None
+    base = int(m.group(1)) * 60 + int(m.group(2))
+    delta = int(m.group(4)) * 60 + int(m.group(5)) if m.group(4) is not None else int(m.group(6))
+    total = base + delta if m.group(3) == "+" else base - delta
+    if total <= 0:
+        return None
+    mins, secs = divmod(total, 60)
+    return f"{mins}:{secs:02d}"
+
+
+def _resolve_target_value(target_value: str, athlete_config: dict,
+                          target_type: str | None = None) -> str:
     """Resolve a target value like '{ftp} * 0.85' against athlete config thresholds.
 
     For simple numeric placeholders ({ftp}, {css_pace}, etc.) we substitute the value.
-    For pace placeholders, we display them as-is for now (e.g. CSS pace 1:45/100).
+    Run pace placeholders resolve in the unit of the target: `{threshold_pace}` is per-mile for a
+    `pace_per_mile` target and per-km otherwise, so it always agrees with the suffix
+    `_format_target` appends. Pace offsets ('6:34 + 0:15', '1:50 - 3') collapse to one pace.
     """
     if target_value is None:
         return ""
@@ -41,15 +62,23 @@ def _resolve_target_value(target_value: str, athlete_config: dict) -> str:
     easy_pace_mi_str = fmt_pace(thr_pace_km * 1.609 + 90)   # threshold + 1:30/mi
     easy_pace_km_str = fmt_pace(thr_pace_km + 90)
 
+    # {threshold_pace} follows the target's unit (stored per-km; shown per-mile for mile targets)
+    thr_generic_str = thr_pace_mi_str if target_type == "pace_per_mile" else thr_pace_str
+
     # Substitute placeholders
     substituted = (target_value
                    .replace("{ftp}", str(ftp))
                    .replace("{css_pace}", css_pace_str)
                    .replace("{threshold_run_pace_mi}", thr_pace_mi_str)
-                   .replace("{threshold_run_pace}", thr_pace_str)
-                   .replace("{threshold_pace}", thr_pace_str)
+                   .replace("{threshold_run_pace}", thr_generic_str)
+                   .replace("{threshold_pace}", thr_generic_str)
                    .replace("{easy_pace}", easy_pace_mi_str)
                    .replace("{easy_pace_km}", easy_pace_km_str))
+
+    # A pace with an offset ("6:34 + 0:15", "1:50 - 3") becomes a single pace
+    pace = _eval_pace_expr(substituted)
+    if pace is not None:
+        return pace
 
     # If it's now a numeric expression like "200 * 0.85", evaluate it
     try:
@@ -66,7 +95,7 @@ def _format_target(target: Target, athlete_config: dict) -> str:
     """Format a target for display."""
     if target is None or target.value is None:
         return ""
-    val = _resolve_target_value(target.value, athlete_config)
+    val = _resolve_target_value(target.value, athlete_config, target.type)
     if target.type == "power_watts":
         return f"{val}W"
     if target.type == "pace_per_100":

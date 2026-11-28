@@ -10,21 +10,23 @@ is `config/athlete.yaml`. No login screens, no SaaS, no monthly fee.
 
 ## Status
 
-**Phase 1.5 — what's working now:**
-- Pull last N days of activities + daily wellness from Garmin (incl. subjective Feel / RPE / notes)
-- Compute TSS per activity (power / pace / HR / duration fallback per sport)
-- Compute daily load, CTL / ATL / TSB per day per sport, weekly summaries
-- ~80-workout library (swim / bike / run / tests / club placeholders) in YAML
+**Working now (Phases 1 to 3, partial):**
+- Pull activities, daily wellness and .fit files from Garmin (incl. subjective Feel / RPE / notes)
+- Compute TSS per activity, daily load, CTL / ATL / TSB per sport, weekly summaries, analytics mart
+- 84-workout library (swim / bike / run / tests / club placeholders) in YAML
 - Periodizer + scheduler + renderer generates Markdown weekly plans respecting constraints
-- Manual body weight logging via CLI
-- DB backup script
+- Plans stored in the `planning` schema, with `tri replan` for mid-week changes
+- Google Calendar push of sessions, and `[free]` / `[blocked]` day read-back
+- Plan-to-actual matching via `[id:p...]` tags in Garmin activity notes
+- Manual body weight logging via CLI, DB backup script
 
-**Coming next (Phase 2 / 1.6):**
-- Plan storage in the `planning` DB schema
-- `tri replan` for mid-week adjustments
-- iOS Shortcut for daily check-ins
-- Garmin structured workout push to the watch
-- Library pruning based on real workout-eval feedback
+**Next (Phase 4, see `notes/PHASE-4-SPEC.md`):**
+- One `tri sync` command, triggered from Notion or a Mac Shortcut, with tagless matching
+- Notion as the phone surface for the week, feedback and rescheduling
+- Bike workouts exported to Zwift, run and swim workouts pushed to the Garmin watch
+- A Claude agent over the planner, more library workouts, a local dashboard
+
+Current state and settled decisions live in `PROJECT-STATE.md`.
 
 ---
 
@@ -111,9 +113,9 @@ Manual entry        ─────► tri weight log               (preserves f
 Three Postgres schemas:
 - **`raw`** — Garmin data as-is, including full JSON payloads. Re-derivable from JSONB if our extracted schema changes.
 - **`derived`** — computed metrics. Rebuildable from `raw` at any time via `tri metrics rebuild`.
-- **`planning`** — what the planner schedules. Empty until Phase 2.
+- **`planning`** — what the planner schedules: stored sessions, status, and a log of planning runs.
 
-The planner reads from `derived` (recent volume, TSB) + `config/athlete.yaml` (thresholds, schedule, races) + `library/*.yaml` (workout pool) and writes Markdown files to `data/plans/`. No DB writes yet.
+The planner reads from `derived` (recent volume, TSB) + `config/athlete.yaml` (thresholds, schedule, races) + `library/*.yaml` (workout pool) and writes Markdown files to `data/plans/` and rows to `planning.planned_sessions`.
 
 ---
 
@@ -172,7 +174,7 @@ tri-coach/
 │       ├── plan_week.py
 │       ├── today.py
 │       └── weight.py
-└── tests/                   # pytest (59 passing)
+└── tests/                   # pytest (213 tests)
 ```
 
 ---
@@ -247,7 +249,7 @@ Key sections:
 
 ```bash
 pytest tests/ -v
-# 59 tests across ingest, metrics, planner
+# 213 tests; DB-backed ones skip when Postgres is down
 ```
 
 Run before bundling any code changes.

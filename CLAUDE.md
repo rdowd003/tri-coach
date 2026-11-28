@@ -8,10 +8,10 @@ Senior data engineer. No over-explanation.
 ## Critical project facts
 - DB name: `tri_coach`, user: `tri`
 - Python 3.12 in `.venv/`
-- Tests via `pytest tests/` — must pass before declaring work done (currently 127 tests)
+- Tests via `pytest tests/` — must pass before declaring work done (currently 213 tests; DB-backed ones skip without Postgres)
 - Migrations: `docker compose exec -T postgres psql -U tri -d tri_coach < scripts/migrations/NNN_*.sql`
   Use `<` redirect, NOT `-f` — psql in container can't see host paths
-- Read PROJECT-STATE.md and NEXT-SESSION-INSTRUCTIONS.md for architectural context
+- Read PROJECT-STATE.md for current state and settled decisions, then notes/PHASE-4-SPEC.md for what to build next
 
 ## Working rules
 - No unsolicited refactoring. If it works, don't propose rewriting it.
