@@ -41,4 +41,5 @@ Thumbs.db
 # Local data
 data/plans/
 data/exports/
+data/logs/
 *.duckdb
