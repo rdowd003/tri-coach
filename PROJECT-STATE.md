@@ -43,7 +43,7 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 
 - Database `tri_coach`, user `tri`, Postgres 16 in Docker. Migrated through 007.
 - Python 3.12, virtualenv in `.venv/`.
-- 360 tests collected, all passing with Postgres up. Without Postgres, 327 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
+- 414 tests collected, all passing with Postgres up. Without Postgres, 381 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
 - `garminconnect` 0.3.x already exposes workout upload and scheduling calls.
 - `notebooks/`, `data/`, `.env` and the Google token files are gitignored.
 
@@ -74,17 +74,28 @@ volume, with no stored history to count ramp weeks from.
 - **Stage 2** (at least one sport below its return threshold): easy only for those sports, intensity stays for trained ones, hours × 0.8.
 - **Stage 3** (all sports back, at least one below its VO2 unlock): tempo and threshold return, VO2 waits one more volume band. This band is what stands in for "the first week back".
 
-Every sport with a weekly target gets at least one session; swim and run get two, which is what
-makes the 28-day average move fast enough. The guarantee is a floor, so a return week can run
-slightly over its reduced hour target. Placement is legal or it doesn't happen — never the rest
-day, a `[blocked]` day, a day before `as_of`, or the PM slot of a day whose hard block runs into
-the evening (Tue/Thu school). A session that can't be placed is skipped and reported in the CLI
-output and `plan.rejected_reasons`.
+**A return week never exceeds `targets.total_hours`.** Every placement path — quality slot, long
+session, fill loop, guarantee pass — consults one cap: the smallest of the stage's session cap,
+the week's unspent minutes, the sport's unspent minutes, and 30 min for the first run in stage 1.
+Stage 1 allows no session over 60 min and stage 2 none over 90; the long ride is shrunk or
+dropped accordingly. Stages 1 and 2 only — stage 3 is normal volume and plans like a normal week.
+`SelectionCriteria.max_duration_min` is the hard ceiling behind this, because `duration_min` plus
+a tolerance is only a preference.
+
+Every sport with a weekly target gets at least one session; swim gets two, which is what moves
+its 28-day average fast enough. Run and bike get one. The guarantee pass may create at most one
+double day per week, and places nothing that would breach the hour target — a session it drops
+for either reason is reported in the CLI output and `plan.rejected_reasons`. Placement is legal
+or it doesn't happen: never the rest day, a `[blocked]` day, a day before `as_of`, or the PM slot
+of a day whose hard block runs into the evening (Tue/Thu school).
 
 The swim return threshold sits above the library's own lowest swim gate (750 m) so that leaving
 return mode can't land in a dead zone where normal selection still fails. On prescribed volume
-every sport exits return mode entering week 3 and VO2 returns in week 4 — asserted by
-`tests/test_return_ramp.py`, which simulates the ramp under two easy-pace assumptions.
+swim and bike exit return mode entering week 3, run entering week 4, and VO2 returns in week 5.
+Run is a week behind the others because it gets one capped session rather than two — chosen
+deliberately (149c522 review) over raising the quota to pull it into week 3. All of it is
+asserted by `tests/test_return_ramp.py`, which simulates the ramp under two easy-pace
+assumptions and checks the exit weeks don't move between them.
 
 **Availability.** The tri-coach calendar is write-mostly. Planning reads back only all-day `[free]` and `[blocked]` events, and `[blocked]` wins a collision. Timed events and other calendars are ignored.
 
@@ -109,6 +120,7 @@ every sport exits return mode entering week 3 and VO2 returns in week 4 — asse
 - Tagless matching pairs same-sport sessions by start time, not by which workout was actually done. Two runs on one day could be attributed to the wrong slots; a tag on either fixes it.
 - Only swim workouts carry volume prerequisites; bike and run gate on nothing. So return mode is the only thing keeping intensity off a detrained runner or rider.
 - The library's swim VO2 workouts need 4000 m/wk (2000 after the selector's 50% allowance), which outlasts the 1500 m/wk VO2 unlock. Harmless — no quality slot asks for swim VO2, so those weeks get threshold swimming — and pinned by a test in `tests/test_return_ramp.py`.
+- A stage-1 week lands well under its hour target (130 of 198 min for the week of 2026-11-30): the caps rule out the long ride, and the fill loop only asks for `endurance`, so the shortest remaining budget can't be spent on a 20–30 min recovery session. Under target is the safe direction, but the week is thinner than it needs to be.
 - `schedule.hard_blocks` is only read by the return-mode guarantee pass. The rest of the scheduler still places sessions by day, not by time of day, so the module docstring's claim that hard blocks are respected is aspirational elsewhere.
 - The no-race base rotation is keyed to the ISO week number, so a 53-week ISO year stretches one cycle to five weeks at the year boundary.
 

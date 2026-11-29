@@ -42,11 +42,11 @@ def athlete_config():
         return yaml.safe_load(f)
 
 
-def _build(library, athlete_config, recent_volume, **kw):
-    targets = plan_week(today=MONDAY, a_race_date=None, has_thresholds=True,
+def _build(library, athlete_config, recent_volume, monday=MONDAY, **kw):
+    targets = plan_week(today=monday, a_race_date=None, has_thresholds=True,
                         recent_volume=recent_volume)
     return build_week(
-        today=MONDAY, targets=targets, library=list(library.values()),
+        today=monday, targets=targets, library=list(library.values()),
         athlete_config=athlete_config, recent_volume=recent_volume, **kw
     )
 
@@ -256,10 +256,24 @@ def test_every_sport_with_a_target_gets_a_session(library, athlete_config):
         assert _trained(plan, sport), f"{sport} has no session"
 
 
-def test_gated_swim_gets_two_sessions(library, athlete_config):
-    """Two easy swims a week is what puts the 28-day average over the library gate by week 3."""
+def test_gated_swim_gets_two_sessions_when_a_legal_day_exists(library, athlete_config):
+    """Two easy swims a week is what moves swim's 28-day average.
+
+    The quota competes with two later constraints — one double day per week, and the week's hour
+    target — so it isn't always reachable. When the second swim is dropped it is reported, never
+    silently missing. The week of 2026-11-30 has room; MONDAY (2026-12-07) does not.
+    """
     plan = _build(library, athlete_config, ZERO)
-    assert len(_trained(plan, "swim")) == 2
+    swims = _trained(plan, "swim")
+    assert len(swims) >= 1
+    if len(swims) < 2:
+        assert any("swim session 2 of 2" in r for r in plan.rejected_reasons), (
+            plan.rejected_reasons
+        )
+
+    roomy = _build(library, athlete_config, ZERO, monday=date(2026, 11, 30))
+    assert len(_trained(roomy, "swim")) == 2
+    assert roomy.rejected_reasons == []
 
 
 def test_guaranteed_sessions_are_easy(library, athlete_config):
@@ -318,11 +332,12 @@ def test_healthy_week_has_no_guaranteed_sessions(library, athlete_config):
 
 
 def test_stage_two_only_restricts_the_behind_sport(library, athlete_config):
-    """Swim is rebuilding; bike and run are trained, so only swim gets the easy-session quota."""
+    """Swim is rebuilding; bike and run are trained, so only swim is held to easy sessions."""
     plan = _build(library, athlete_config, SWIM_BEHIND)
-    assert len(_trained(plan, "swim")) == 2
-    assert all(s.workout.focus in ("recovery", "technique", "endurance")
-               for s in _trained(plan, "swim"))
+    swims = _trained(plan, "swim")
+    assert swims
+    assert all(s.workout.focus in ("recovery", "technique", "endurance") for s in swims)
+    assert len(swims) == 2 or any("swim session 2 of 2" in r for r in plan.rejected_reasons)
 
 
 def test_one_session_per_day_per_sport(library, athlete_config):

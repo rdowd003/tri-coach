@@ -62,20 +62,32 @@ STAGE_VOLUME_SCALE = {0: 1.0, 1: 0.6, 2: 0.8, 3: 1.0}
 # Swim gets two because it's the only sport the library gates: two easy swims a week put the
 # average over the 750 m gate entering week 3, where one a week would take until week 4.
 #
-# Run gets two for robustness rather than for a library gate. With one run a week the 28-day
-# average sat at 4.4 mi entering week 3 against a 4.0 threshold — a margin thin enough that the
-# exit flipped to week 4 under a slower easy pace (9.5 vs 8.5 min/mi). A second short easy run
-# clears it by ~40% under either assumption. Raising volume was preferred over lowering the
-# threshold: run carries no library prerequisite, so the threshold is the only thing keeping
-# intensity off a detrained runner.
-#
-# Bike stays at one: it's measured in minutes, so no pace assumption is involved, and the normal
-# fill already puts ~135 min/week in — 68 min of 28-day average against a 50 min threshold.
-RETURN_QUOTA = {"swim": 2, "bike": 1, "run": 2}
+# Run and bike get one, by decision. Run was briefly two so its 28-day average would clear the
+# 4 mi threshold entering week 3 under any assumed easy pace; the owner chose one session and a
+# later exit instead. One short run a week is also what the stage-1 hour target has room for
+# once the first run is capped at 30 min. The ramp test asserts the resulting timeline.
+RETURN_QUOTA = {"swim": 2, "bike": 1, "run": 1}
 
 # Foci that count as intensity, and the subset held back for one more volume band.
 INTENSITY_FOCI = ("threshold", "vo2", "tempo", "race_prep")
 VO2_FOCI = ("vo2",)
+
+# Longest single session a return week may contain. Without this the long session and the
+# quality slot ask for hardcoded 90 and 45 minutes with no reference to the week's targets,
+# which is how a stage-1 week came to total 265 min against a 198 min target — heavier than the
+# same week at full fitness.
+STAGE_SESSION_CAP_MIN = {1: 60.0, 2: 90.0}
+
+# The first run back is the one most likely to hurt. Capped harder, and only in stage 1.
+STAGE_FIRST_RUN_CAP_MIN = {1: 30.0}
+
+# Second sessions the guarantee pass may stack onto an already-used day, per week.
+MAX_GUARANTEE_PM_SESSIONS = 1
+
+# Minutes held back per session the quotas still owe, so the fill loop can't spend the floor's
+# budget on another session of a sport that's already covered. Sized to the shortest easy
+# sessions in the library (swim 20–25, bike 20, run 25).
+QUOTA_RESERVE_MIN = 25.0
 
 
 @dataclass(frozen=True)
@@ -105,6 +117,18 @@ class ReturnMode:
         if self.vo2_held_back(sport):
             return list(VO2_FOCI)
         return []
+
+    def session_cap_min(self) -> Optional[float]:
+        """Longest single session this stage allows, or None for no cap."""
+        if not self.active:
+            return None
+        return STAGE_SESSION_CAP_MIN.get(self.stage)
+
+    def first_run_cap_min(self) -> Optional[float]:
+        """Cap for the week's first run, or None when the stage doesn't special-case it."""
+        if not self.active:
+            return None
+        return STAGE_FIRST_RUN_CAP_MIN.get(self.stage)
 
     def quota(self, sport: str) -> int:
         """How many sessions of this sport the week must contain at minimum."""

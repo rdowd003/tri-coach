@@ -14,7 +14,11 @@ from tri.library.schema import Workout
 from tri.library.selector import SelectionCriteria, select_workout
 from tri.logging_setup import get_logger
 from tri.planner.periodizer import WeeklyTargets
-from tri.planner.return_mode import evening_hard_block_days
+from tri.planner.return_mode import (
+    MAX_GUARANTEE_PM_SESSIONS,
+    QUOTA_RESERVE_MIN,
+    evening_hard_block_days,
+)
 
 log = get_logger(__name__)
 
@@ -202,6 +206,79 @@ def build_week(
 
     def _day_taken(day: str) -> bool:
         return any(s.day == day for s in plan.sessions)
+
+    def _placed_min(sport: Optional[str] = None) -> float:
+        """Minutes already placed this week, overall or for one sport."""
+        return sum(s.workout.duration_min for s in plan.sessions
+                   if s.workout is not None and (sport is None or s.sport == sport))
+
+    def _sport_session_count(sport: str) -> int:
+        return sum(1 for s in plan.sessions
+                   if s.sport == sport and s.workout is not None and not s.is_strength)
+
+    def _quota_reserve(exclude_sport: Optional[str] = None) -> float:
+        """Minutes to leave unspent for return-mode quota sessions not yet placed.
+
+        The guarantee pass runs last, so without this the fill loop can spend the week's whole
+        budget and squeeze out a session the week is required to contain. One owed session of
+        `exclude_sport` is discounted: the placement asking for the cap is itself part of that
+        sport's quota.
+        """
+        if not return_mode.active:
+            return 0.0
+        owed = 0
+        for sport, hours in targets.sport_hours.items():
+            if hours <= 0:
+                continue
+            sport_owed = max(0, return_mode.quota(sport) - _sport_session_count(sport))
+            if sport == exclude_sport and sport_owed > 0:
+                sport_owed -= 1
+            owed += sport_owed
+        return owed * QUOTA_RESERVE_MIN
+
+    def _return_hard_cap(sport: str) -> Optional[float]:
+        """Longest session return mode will *allow* for `sport` right now; None = no cap.
+
+        Hard limits only: the week's unspent minutes (less the quota floor), the stage's session
+        cap, and the first-run cap while no run is placed. The week term is what makes "a return
+        week never exceeds targets.total_hours" hold exactly.
+
+        The sport's own unspent minutes are deliberately NOT here — as a hard limit they ruled
+        out the Sunday ride entirely (bike capped at 84 − 45 = 39 min, and no endurance ride is
+        that short), leaving a 130-minute week. They shape `_return_preferred_duration` instead.
+
+        Stages 1 and 2 only. Stage 3 is normal volume with VO2 held back, so it keeps the
+        ordinary (uncapped) placement behaviour.
+        """
+        if not return_mode.active or return_mode.session_cap_min() is None:
+            return None
+        caps = [
+            targets.total_hours * 60 - _placed_min() - _quota_reserve(sport),
+            return_mode.session_cap_min(),
+        ]
+        if sport == "run" and _placed_min("run") == 0:
+            first_run = return_mode.first_run_cap_min()
+            if first_run is not None:
+                caps.append(first_run)
+        return max(0.0, min(caps))
+
+    def _return_preferred_duration(sport: str, requested: float) -> float:
+        """What to aim at: the sport's unspent minutes, as a preference, within the hard cap.
+
+        Scoring pulls the choice towards this length, but a workout up to the hard cap can still
+        be selected — which is how a 45-minute Z2 ride still lands when bike has 39 minutes of
+        its target left.
+        """
+        hard = _return_hard_cap(sport)
+        if hard is None:
+            return requested
+        preferred = requested
+        sport_target = targets.sport_hours.get(sport)
+        if sport_target is not None:
+            unspent = sport_target * 60 - _placed_min(sport)
+            if unspent > 0:
+                preferred = min(preferred, unspent)
+        return max(1.0, min(preferred, hard))
 
     def _drop_unplaceable() -> None:
         """Replan filter: keep locked anchors; drop fresh sessions before as_of, on blocked days,
@@ -483,11 +560,17 @@ def build_week(
         slot_focus = "endurance" if easy_only else focus
         exclude_foci = return_mode.excluded_foci(sport)
 
+        cap = _return_hard_cap(sport)
+        if cap is not None and cap <= 0:
+            continue  # no budget left — placing nothing beats going over the week's target
+        slot_duration = _return_preferred_duration(sport, 45)
+
         # Pick workout, requiring quality focus
         chosen = None
         for tol in (0.40, 0.70, 1.0):
             chosen = select_workout(library, SelectionCriteria(
-                sport=sport, focus=slot_focus, duration_min=45, phase=targets.phase,
+                sport=sport, focus=slot_focus, duration_min=slot_duration,
+                max_duration_min=cap, phase=targets.phase,
                 day_of_week=day, exclude_ids=list(used_workout_ids), recent_volume=recent_volume,
                 available_equipment=equipment, duration_tolerance_pct=tol,
                 exclude_foci=exclude_foci,
@@ -512,11 +595,20 @@ def build_week(
     long_sport = "bike" if targets.phase in ("base", "build") else "run"
     long_focus = "long" if long_sport == "run" else "endurance"
     if long_day not in used_days and _placeable(long_day):
+        long_cap = _return_hard_cap(long_sport)
+        long_duration = 90 if long_sport == "bike" else 60
+        if long_cap is not None:
+            # The long session aims at the cap, not at what the sport has left on its target:
+            # it's meant to be the week's longest ride, and the stage cap is the real bound.
+            # Aiming at the sport's leftovers put the tolerance window below every Z2 ride and
+            # the slot fell through to whatever scored best — a technique ride, not an easy one.
+            long_duration = min(long_duration, long_cap)
         chosen = None
-        for tol in (0.40, 0.70, 1.0):
+        # A return week has no budget for a long session; the cap shrinks it, or rules it out.
+        for tol in ((0.40, 0.70, 1.0) if long_cap is None or long_cap > 0 else ()):
             chosen = select_workout(library, SelectionCriteria(
                 sport=long_sport, focus=long_focus,
-                duration_min=90 if long_sport == "bike" else 60,
+                duration_min=long_duration, max_duration_min=long_cap,
                 phase=targets.phase, day_of_week=long_day,
                 exclude_ids=list(used_workout_ids), recent_volume=recent_volume,
                 available_equipment=equipment, duration_tolerance_pct=tol,
@@ -563,10 +655,17 @@ def build_week(
             break
         for sport in sport_order:
             target_dur = min(sport_remaining_minutes[sport], 60)
+            cap = _return_hard_cap(sport)
+            if cap is not None:
+                if cap <= 0:
+                    unfillable_sports.add(sport)
+                    continue
+                target_dur = _return_preferred_duration(sport, target_dur)
             chosen = None
             for tol in (0.40, 0.70, 1.0):
                 chosen = select_workout(library, SelectionCriteria(
                     sport=sport, focus="endurance", duration_min=target_dur,
+                    max_duration_min=cap,
                     phase=targets.phase, day_of_week=day,
                     exclude_ids=list(used_workout_ids), recent_volume=recent_volume,
                     available_equipment=equipment, duration_tolerance_pct=tol,
@@ -620,7 +719,7 @@ def build_week(
     # Runs last, after _drop_unplaceable, so a session it places can't be dropped again.
     _ensure_return_sessions(
         plan, monday, library, targets, recent_volume, equipment, athlete_config,
-        used_workout_ids, _placeable,
+        used_workout_ids, _placeable, _return_hard_cap,
     )
 
     plan.sessions.sort(key=lambda s: (DAYS.index(s.day), s.time_of_day))
@@ -638,12 +737,14 @@ _RETURN_LADDER = {
 
 def _select_easiest(
     library: list[Workout], sport: str, recent_volume: dict, equipment: list[str],
-    exclude_ids: set[str], exclude_foci: list[str],
+    exclude_ids: set[str], exclude_foci: list[str], cap: Optional[float] = None,
 ) -> Optional[Workout]:
     """The easiest session this sport is actually eligible for, or None if it has none."""
     for focus, duration in _RETURN_LADDER.get(sport, [("endurance", 40)]):
         chosen = select_workout(library, SelectionCriteria(
-            sport=sport, focus=focus, duration_min=duration,
+            sport=sport, focus=focus,
+            duration_min=duration if cap is None else min(duration, cap),
+            max_duration_min=cap,
             exclude_ids=list(exclude_ids), exclude_foci=exclude_foci,
             recent_volume=recent_volume,
             available_equipment=equipment, duration_tolerance_pct=1.0,
@@ -657,14 +758,16 @@ def _select_easiest(
 def _ensure_return_sessions(
     plan: WeekPlan, monday: date, library: list[Workout], targets: WeeklyTargets,
     recent_volume: dict, equipment: list[str], athlete_config: dict,
-    used_workout_ids: set[str], placeable,
+    used_workout_ids: set[str], placeable, return_hard_cap,
 ) -> None:
     """Give every sport with a weekly target its minimum number of sessions in return mode.
 
     Placement is legal or it doesn't happen: `placeable` already rules out the rest day, days
     before as_of and [blocked] days, and a PM slot is never added to a day whose hard block runs
-    into the evening. A session that can't be placed legally — typically the second swim once the
-    week is full — is skipped and recorded in `plan.rejected_reasons` so the CLI can say so.
+    into the evening. At most one PM session is stacked onto an already-used day per week, and
+    nothing is placed that would take the week over `targets.total_hours` (`return_hard_cap`). A
+    session that can't be placed — typically the second swim once the week is full — is skipped
+    and recorded in `plan.rejected_reasons` so the CLI can say so.
     """
     return_mode = targets.return_mode
     if not return_mode.active:
@@ -700,16 +803,28 @@ def _ensure_return_sessions(
 
         return min(candidates, key=_load) if candidates else None
 
+    pm_added = 0
+
     for sport in [s for s, hours in targets.sport_hours.items() if hours > 0]:
         quota = return_mode.quota(sport)
         while len(_sport_sessions(sport)) < quota:
             nth = len(_sport_sessions(sport)) + 1
+            cap = return_hard_cap(sport)
+            if cap is not None and cap <= 0:
+                plan.rejected_reasons.append(
+                    f"{sport} session {nth} of {quota} skipped — the week is already at its "
+                    f"{targets.total_hours}h target"
+                )
+                break
+
             chosen = _select_easiest(
                 library, sport, recent_volume, equipment, used_workout_ids,
-                return_mode.excluded_foci(sport),
+                return_mode.excluded_foci(sport), cap,
             )
             if chosen is None:
                 plan.rejected_reasons.append(
+                    f"{sport}: no eligible session for a return week within the remaining "
+                    f"{cap:.0f} min" if cap is not None else
                     f"{sport}: no eligible session for a return week, even at the easiest level"
                 )
                 break
@@ -717,6 +832,12 @@ def _ensure_return_sessions(
             day = _free_day()
             time_of_day = "am"
             if day is None:
+                if pm_added >= MAX_GUARANTEE_PM_SESSIONS:
+                    plan.rejected_reasons.append(
+                        f"{sport} session {nth} of {quota} skipped — only "
+                        f"{MAX_GUARANTEE_PM_SESSIONS} double day per week in a return week"
+                    )
+                    break
                 day = _pm_day(sport)
                 time_of_day = "pm"
             if day is None:
@@ -725,6 +846,8 @@ def _ensure_return_sessions(
                     f"(rest day, hard blocks and blocked days excluded)"
                 )
                 break
+            if time_of_day == "pm":
+                pm_added += 1
 
             plan.sessions.append(PlannedSession(
                 day=day, day_date=_day_date(monday, day), time_of_day=time_of_day,

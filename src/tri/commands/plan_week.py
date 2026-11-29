@@ -196,6 +196,38 @@ def _confirm_race_sim_if_recent(week_start: date, output_path: Path) -> bool:
     return typer.confirm("Force another race-sim week anyway?", default=False)
 
 
+def retire_stale_sessions(plan_id: str, plan, today: date | None = None, session=None) -> int:
+    """Mark rows of `plan_id` that the new plan no longer contains as 'moved'. Returns the count.
+
+    Re-planning a week that already has a plan UPSERTs by (plan_id, day_date, time_of_day,
+    sport), so a session that moved day — or was dropped — leaves its old row behind at status
+    'planned'. push_sessions then patches that row's calendar event instead of deleting it, and
+    the week shows a session that isn't in the plan any more.
+
+    Only rows that are safe to retire: still 'planned', never matched to an activity, and dated
+    today or later. A completed, skipped or past row is history and is left alone. Rows with no
+    session_key (pre-migration-006) can't be identified, so they're left alone too.
+    """
+    from tri.planner.scheduler import session_key_for
+
+    today = today or date.today()
+    current_keys = {session_key_for(plan_id, s) for s in plan.sessions}
+    stored = plan_store.load_plan(plan_id, session=session)
+
+    stale = [
+        row.id for row in stored
+        if row.session_key
+        and row.session_key not in current_keys
+        and row.status == "planned"
+        and row.actual_activity_id is None
+        and row.day_date >= today
+    ]
+    if stale:
+        plan_store.mark_moved(stale, session=session)
+        log.info("Retired %d stale session(s) from %s", len(stale), plan_id)
+    return len(stale)
+
+
 def _maybe_push_calendar(plan_id: str, config: dict, update_past: bool = False) -> None:
     """Auto-push the just-saved plan to Google Calendar, if it's set up. Silent + non-interactive.
 
@@ -412,6 +444,9 @@ def _run_plan(
             )
             plan_store.save_plan(plan, created_by_run=run_id)
             typer.echo(f"  ✓ Saved plan {plan_id} to DB (run #{run_id})")
+            retired = retire_stale_sessions(plan_id, plan)
+            if retired:
+                typer.echo(f"  ✓ Retired {retired} session(s) no longer in the plan")
             if not no_calendar:
                 _maybe_push_calendar(plan_id, config, update_past=update_past)
         except Exception as e:

@@ -482,7 +482,14 @@ def render_overview(plan: WeekPlan, athlete_config: dict) -> str:
 
 
 def write_plan_to_disk(plan: WeekPlan, athlete_config: dict, output_dir: Path) -> list[Path]:
-    """Write the overview + one file per session to output_dir."""
+    """Write the overview + one file per session to output_dir, and clear this week's leftovers.
+
+    Re-planning a week writes a new set of files but can't overwrite a file for a session that
+    no longer exists — a swim moved from Wednesday to Saturday leaves the Wednesday file behind,
+    and the directory then shows a session the plan doesn't contain. Any `{prefix}-*.md` this
+    call didn't just write is removed. Scoped to this week's prefix: other weeks' plans in the
+    same directory are never touched.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
@@ -502,4 +509,19 @@ def write_plan_to_disk(plan: WeekPlan, athlete_config: dict, output_dir: Path) -
         day_path.write_text(render_day(s, athlete_config, short_id=code))
         written.append(day_path)
 
+    _remove_stale_files(output_dir, prefix, written)
+
     return written
+
+
+def _remove_stale_files(output_dir: Path, prefix: str, written: list[Path]) -> None:
+    """Delete `{prefix}-*.md` files in output_dir that this render didn't produce."""
+    keep = {p.resolve() for p in written}
+    for path in output_dir.glob(f"{prefix}-*.md"):
+        if path.resolve() in keep:
+            continue
+        try:
+            path.unlink()
+            log.info("Removed stale plan file %s", path.name)
+        except OSError as e:
+            log.warning("Could not remove stale plan file %s (%s)", path.name, e)

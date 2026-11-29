@@ -17,6 +17,7 @@ class SelectionCriteria:
     sport: str
     focus: Optional[str] = None
     duration_min: Optional[float] = None
+    max_duration_min: Optional[float] = None   # hard ceiling; duration_min alone is a preference
     phase: Optional[str] = None
     day_of_week: Optional[str] = None
     duration_tolerance_pct: float = 0.30
@@ -117,6 +118,12 @@ def select_workout(
         and _meets_prerequisites(w, criteria)
         and _has_required_equipment(w, criteria)
     ]
+
+    # Hard duration ceiling. `duration_min` plus a tolerance is a preference — with a wide
+    # tolerance the selector can return a workout at twice the requested length — so a caller
+    # that must not exceed a budget sets this instead of relying on the ask.
+    if criteria.max_duration_min is not None:
+        candidates = [w for w in candidates if w.duration_min <= criteria.max_duration_min]
 
     # Hard focus exclusions (return-to-training weeks). Secondary focus counts too: an endurance
     # ride with a tempo block in it is still tempo work, and the fallback paths below can reach a
