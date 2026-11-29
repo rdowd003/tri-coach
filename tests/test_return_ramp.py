@@ -1,0 +1,207 @@
+"""Return mode has to end by itself. This simulates the ramp and asserts when it does.
+
+Each week: plan with the current 28-day averages, bank the volume the planner actually
+prescribed, roll the 28-day window forward, repeat. Nothing is mocked — the periodizer and
+scheduler run for real, so the exit weeks are a property of the thresholds and the library
+rather than of arithmetic on paper.
+
+Run volume is the one estimate: no run workout in the library carries `total_distance_m`, so
+miles come from duration at an assumed easy pace. The whole simulation is parametrised over two
+paces (8:30 and 9:30 per mile) because that assumption is what decides whether run clears its
+threshold — with one run a week it exited on week 3 at 8:30 and week 4 at 9:30, which is why
+`RETURN_QUOTA["run"]` is 2.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tri.library.loader import load_library
+from tri.library.selector import SelectionCriteria, select_workout
+from tri.planner import return_mode as rm
+from tri.planner.periodizer import plan_week
+from tri.planner.scheduler import build_week
+
+PROJECT_ROOT = Path(__file__).parent.parent
+START_MONDAY = date(2026, 12, 7)
+WEEKS = 6
+EASY_PACES_MIN_PER_MI = (8.5, 9.5)
+ZERO = {"swim_m_per_week": 0.0, "bike_min_per_week": 0.0, "run_mi_per_week": 0.0}
+
+
+@pytest.fixture(scope="module")
+def library():
+    return load_library(PROJECT_ROOT / "library")
+
+
+@pytest.fixture(scope="module")
+def athlete_config():
+    with open(PROJECT_ROOT / "config" / "athlete.yaml") as f:
+        return yaml.safe_load(f)
+
+
+def _prescribed_volume(plan, easy_pace: float) -> dict:
+    """What a week of this plan adds, in the units the 28-day averages use."""
+    out = dict.fromkeys(ZERO, 0.0)
+    for s in plan.sessions:
+        if s.workout is None or s.is_strength:
+            continue
+        if s.sport == "swim":
+            out["swim_m_per_week"] += s.workout.total_distance_m or 0.0
+        elif s.sport == "bike":
+            out["bike_min_per_week"] += s.workout.duration_min
+        elif s.sport == "run":
+            out["run_mi_per_week"] += s.workout.duration_min / easy_pace
+    return out
+
+
+def _simulate(library, athlete_config, easy_pace: float) -> list[dict]:
+    """Walk WEEKS weeks from a standing start. One row per week."""
+    rows = []
+    banked: list[dict] = []
+    recent = dict(ZERO)
+
+    for week in range(1, WEEKS + 1):
+        monday = START_MONDAY + timedelta(weeks=week - 1)
+        targets = plan_week(today=monday, a_race_date=None, has_thresholds=True,
+                            recent_volume=recent)
+        plan = build_week(
+            today=monday, targets=targets, library=list(library.values()),
+            athlete_config=athlete_config, recent_volume=recent,
+        )
+        rows.append({
+            "week": week,
+            "stage": targets.return_mode.stage,
+            "in_return": set(targets.return_mode.sports),
+            "no_vo2": set(targets.return_mode.no_vo2_sports),
+            "recent": dict(recent),
+            "hours": targets.total_hours,
+            "rejected": list(plan.rejected_reasons),
+            "foci": {s.workout.focus for s in plan.sessions if s.workout},
+        })
+
+        banked.append(_prescribed_volume(plan, easy_pace))
+        window = banked[-4:]
+        recent = {k: sum(w[k] for w in window) / 4 for k in recent}
+
+    return rows
+
+
+@pytest.fixture(scope="module", params=EASY_PACES_MIN_PER_MI, ids=lambda p: f"{p}min_per_mi")
+def ramp(request, library, athlete_config):
+    return _simulate(library, athlete_config, request.param)
+
+
+# === the stage sequence ===
+
+def test_ramp_starts_at_stage_one(ramp):
+    assert ramp[0]["stage"] == 1
+    assert ramp[0]["in_return"] == {"swim", "bike", "run"}
+
+
+def test_return_mode_ends_by_itself(ramp):
+    """The whole point: nothing has to switch it off."""
+    assert ramp[-1]["stage"] == 0
+    assert ramp[-1]["in_return"] == set()
+
+
+def test_every_sport_exits_return_mode_by_week_three(ramp):
+    """'Roughly 2 to 3 weeks' — exits entering week 3, on volume the planner itself prescribed."""
+    for sport in ("swim", "bike", "run"):
+        exit_week = next(r["week"] for r in ramp if sport not in r["in_return"])
+        assert exit_week <= 3, f"{sport} still in return mode in week {exit_week}"
+
+
+def test_run_clears_its_threshold_with_margin(ramp):
+    """The sensitive one: run has no library gate, so the threshold is the only brake, and its
+    volume is an estimate. Needs real headroom, not a hairline pass."""
+    week3 = next(r for r in ramp if r["week"] == 3)
+    assert week3["recent"]["run_mi_per_week"] >= rm.RETURN_THRESHOLDS["run"] * 1.1
+
+
+def test_intensity_comes_back_in_stages(ramp):
+    """No intensity at all, then tempo/threshold, then VO2 — never all at once."""
+    stages = [r["stage"] for r in ramp]
+    assert stages[0] == 1
+    assert 3 in stages, "stage 3 (VO2 held back) was skipped"
+    assert stages.index(0) > stages.index(3), "VO2 unlocked before the tempo/threshold week"
+
+
+def test_vo2_is_unlocked_by_week_four(ramp):
+    """Tempo/threshold return in week 3, VO2 the week after."""
+    week4 = next(r for r in ramp if r["week"] == 4)
+    assert week4["no_vo2"] == set()
+    assert week4["stage"] == 0
+
+
+def test_no_intensity_while_near_zero(ramp):
+    intensity = {"threshold", "vo2", "tempo", "race_prep"}
+    assert not (ramp[0]["foci"] & intensity)
+
+
+def test_hours_climb_back(ramp):
+    """Stage 1 is cut to 60%; by the time return mode is off the week is full length again."""
+    assert ramp[0]["hours"] < ramp[-1]["hours"]
+
+
+def test_no_session_is_ever_skipped_for_want_of_a_day(ramp):
+    """The quotas have to fit a legal week; if they don't, the guarantee pass says so."""
+    assert all(r["rejected"] == [] for r in ramp), [r["rejected"] for r in ramp if r["rejected"]]
+
+
+# === the library's own gate reopens on the same timeline ===
+
+def test_swim_library_gate_reopens_by_week_three(ramp, library):
+    """Return mode going off is only useful if normal selection then works. Swim is the only
+    gated sport: its endurance and threshold pools must be selectable at week 3's volume."""
+    week3 = next(r for r in ramp if r["week"] == 3)
+    assert "swim" not in week3["in_return"]
+    for focus in ("endurance", "threshold"):
+        chosen = select_workout(list(library.values()), SelectionCriteria(
+            sport="swim", focus=focus, duration_min=45, duration_tolerance_pct=0.5,
+            recent_volume=week3["recent"], strict_focus=True,
+        ))
+        assert chosen is not None, f"no swim {focus} selectable at {week3['recent']}"
+
+
+def test_swim_vo2_policy_unlocks_before_the_library_does(ramp, library):
+    """A known and harmless boundary, pinned so it can't change unnoticed.
+
+    The policy allows VO2 again at 1500 m/wk, but the library's swim VO2 workouts require
+    4000 m/wk (2000 after the selector's 50% allowance), so swim VO2 stays unselectable for a
+    week or two after the hold-back lifts. Nothing asks for it — no quality slot requests swim
+    VO2 (the swim slot asks for threshold) — so the week simply gets threshold swimming, which
+    is what this asserts. Aligning the policy to 2000 m/wk would instead delay swim's all-clear
+    by two weeks for no gain.
+    """
+    assert rm.VO2_UNLOCK["swim"] < 2000.0  # the gap being documented
+
+    allowed = next(r for r in ramp if "swim" not in r["no_vo2"] and r["week"] >= 3)
+    volume = allowed["recent"]
+
+    no_vo2_yet = select_workout(list(library.values()), SelectionCriteria(
+        sport="swim", focus="vo2", duration_min=40, duration_tolerance_pct=0.5,
+        recent_volume=volume, strict_focus=True,
+    ))
+    threshold_instead = select_workout(list(library.values()), SelectionCriteria(
+        sport="swim", focus="threshold", duration_min=45, duration_tolerance_pct=0.5,
+        recent_volume=volume, strict_focus=True,
+    ))
+    if volume["swim_m_per_week"] < 2000.0:
+        assert no_vo2_yet is None
+    assert threshold_instead is not None, "swim quality slot would be empty"
+
+
+# === the ramp is not a one-pace fluke ===
+
+def test_exit_week_is_stable_across_easy_pace_assumptions(library, athlete_config):
+    """Run miles are estimated from duration, so the exit must not hinge on the pace guess."""
+    exits = []
+    for pace in EASY_PACES_MIN_PER_MI:
+        rows = _simulate(library, athlete_config, pace)
+        exits.append(next(r["week"] for r in rows if not r["in_return"]))
+    assert len(set(exits)) == 1, f"exit week moved with the pace assumption: {exits}"

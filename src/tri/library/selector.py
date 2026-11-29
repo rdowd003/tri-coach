@@ -21,6 +21,7 @@ class SelectionCriteria:
     day_of_week: Optional[str] = None
     duration_tolerance_pct: float = 0.30
     exclude_ids: list[str] = field(default_factory=list)
+    exclude_foci: list[str] = field(default_factory=list)   # hard filter, e.g. no VO2 this week
     recent_volume: dict = field(default_factory=dict)
     available_equipment: list[str] = field(default_factory=list)
     prefer_brick_compatible: bool = False
@@ -116,6 +117,17 @@ def select_workout(
         and _meets_prerequisites(w, criteria)
         and _has_required_equipment(w, criteria)
     ]
+
+    # Hard focus exclusions (return-to-training weeks). Secondary focus counts too: an endurance
+    # ride with a tempo block in it is still tempo work, and the fallback paths below can reach a
+    # workout through its secondary focus.
+    if criteria.exclude_foci:
+        blocked = {f.lower() for f in criteria.exclude_foci}
+        candidates = [
+            w for w in candidates
+            if w.focus.lower() not in blocked
+            and not any(f.lower() in blocked for f in w.secondary_focus)
+        ]
 
     if criteria.duration_min is not None:
         max_dur = criteria.duration_min * (1 + criteria.duration_tolerance_pct)

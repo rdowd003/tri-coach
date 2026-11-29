@@ -314,6 +314,10 @@ def _run_plan(
         force_testing_week=force_testing_week,
         test_variant=test_variant,
         force_race_sim=force_race_sim,
+        recent_volume=recent_volume,
+        # --no-db substitutes zeros; not having looked isn't evidence that nothing was trained,
+        # so return mode stays off rather than declaring a restart week on no data.
+        volume_known=not no_db,
     )
     if not targets.has_race:
         typer.echo("  No A-race ahead (unset or already past) — planning base-phase weeks")
@@ -322,6 +326,8 @@ def _run_plan(
         typer.echo(f"  → Race-sim week (Saturday will be the sprint-tri simulation)")
     elif targets.is_testing_week:
         typer.echo(f"  → Testing week (variant: {targets.test_variant})")
+    if targets.return_mode.active:
+        typer.echo(f"  ⚠ Return to training — {targets.return_mode.reason}")
     typer.echo(f"  Target hours: {targets.total_hours}h  Quality: {targets.quality_session_count}  Bricks: {targets.brick_count}")
 
     recovery_day = (config.get("schedule", {}) or {}).get("recovery_day") or "friday"
@@ -382,6 +388,11 @@ def _run_plan(
         available_days=available_days,
         free_days=sorted(free_days),
     )
+
+    # Sessions the scheduler wanted but couldn't place legally (rest day, hard blocks, blocked
+    # days). Printed so a thin week is explained rather than just looking thin.
+    for reason in plan.rejected_reasons:
+        typer.echo(f"  · not scheduled — {reason}")
 
     files = write_plan_to_disk(plan, config, output_path)
 

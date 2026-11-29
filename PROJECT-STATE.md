@@ -26,6 +26,8 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 | `tri sync` — ingest, reconcile, conditional rebuild, calendar push, `plan_runs` row | Working | `commands/sync.py` |
 | Unattended auth: MFA and Google browser flow refused without a terminal | Working | `src/tri/notify.py`, `ingest/garmin_client.py`, `calendar/auth.py` |
 | Sunday 18:00 launchd job and menu-bar Shortcut | Written, not installed | `scripts/sync.sh`, `scripts/launchd/`, `notes/SYNC-SETUP.md` |
+| Fill-loop sport fallback (a gated sport no longer wastes open days) | Working | `planner/scheduler.py` |
+| Return-to-training mode (easy-only sessions, no intensity, hour cuts, self-ending ramp) | Working | `planner/return_mode.py`, `planner/scheduler.py` |
 
 ## What is not built
 
@@ -41,7 +43,7 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 
 - Database `tri_coach`, user `tri`, Postgres 16 in Docker. Migrated through 007.
 - Python 3.12, virtualenv in `.venv/`.
-- 287 tests collected, all passing with Postgres up. Without Postgres, 254 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
+- 360 tests collected, all passing with Postgres up. Without Postgres, 327 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
 - `garminconnect` 0.3.x already exposes workout upload and scheduling calls.
 - `notebooks/`, `data/`, `.env` and the Google token files are gitignored.
 
@@ -54,6 +56,35 @@ These were decided in earlier sessions and should not be reopened without a reas
 **Tagless matching (step 2).** Pasting a tag is now optional. A planned swim, bike or run is completed by an unclaimed *untagged* activity of the same sport on the same date; a brick needs both a bike and a run. A tag still wins when present, and any tagged activity — `[custom]` or a tag naming another slot — is ineligible for tagless matching, so an activity the athlete has already labelled can't be poached. Several same-sport slots on one day take activities earliest-first. An activity is claimed once: claims seed from what the plan already recorded, so re-running reconcile can't double-assign.
 
 **Unattended runs.** `is_interactive()` (tty check, overridable with `TRI_NON_INTERACTIVE=1`) gates every prompt. Without a terminal, a Garmin MFA prompt and the Google browser flow both notify and raise instead of blocking; sync aborts at ingest so the plan is left untouched. The notification is posted by the auth layer, and sync doesn't duplicate it.
+
+**Return-to-training mode.** When the last 28 days hold almost no training, the planner plans for
+the body it has. Thresholds live in `planner/return_mode.py` and are compared against the 28-day
+averages `fetch_recent_volume_and_tsb` already computes (28-day sum ÷ 4).
+
+| Sport | Return threshold (below → easy sessions only) | Near-zero floor | VO2 unlock |
+| --- | --- | --- | --- |
+| Swim | 1000 m/wk | 400 m/wk | 1500 m/wk |
+| Bike | 50 min/wk | 20 min/wk | 75 min/wk |
+| Run | 4 mi/wk | 1.5 mi/wk | 6 mi/wk |
+
+Three stages, and the **stage is printed, not a week number** — the planner sees only current
+volume, with no stored history to count ramp weeks from.
+
+- **Stage 1** (all three below their floor): no threshold, VO2 or tempo anywhere, hours × 0.6, no bricks.
+- **Stage 2** (at least one sport below its return threshold): easy only for those sports, intensity stays for trained ones, hours × 0.8.
+- **Stage 3** (all sports back, at least one below its VO2 unlock): tempo and threshold return, VO2 waits one more volume band. This band is what stands in for "the first week back".
+
+Every sport with a weekly target gets at least one session; swim and run get two, which is what
+makes the 28-day average move fast enough. The guarantee is a floor, so a return week can run
+slightly over its reduced hour target. Placement is legal or it doesn't happen — never the rest
+day, a `[blocked]` day, a day before `as_of`, or the PM slot of a day whose hard block runs into
+the evening (Tue/Thu school). A session that can't be placed is skipped and reported in the CLI
+output and `plan.rejected_reasons`.
+
+The swim return threshold sits above the library's own lowest swim gate (750 m) so that leaving
+return mode can't land in a dead zone where normal selection still fails. On prescribed volume
+every sport exits return mode entering week 3 and VO2 returns in week 4 — asserted by
+`tests/test_return_ramp.py`, which simulates the ramp under two easy-pace assumptions.
 
 **Availability.** The tri-coach calendar is write-mostly. Planning reads back only all-day `[free]` and `[blocked]` events, and `[blocked]` wins a collision. Timed events and other calendars are ignored.
 
@@ -76,6 +107,9 @@ These were decided in earlier sessions and should not be reopened without a reas
 - The swim selector logs a WARNING when a fallback succeeds. It should be DEBUG or INFO.
 - 174 of 203 swim intervals have no pace target, which limits what a watch push can show for swims.
 - Tagless matching pairs same-sport sessions by start time, not by which workout was actually done. Two runs on one day could be attributed to the wrong slots; a tag on either fixes it.
+- Only swim workouts carry volume prerequisites; bike and run gate on nothing. So return mode is the only thing keeping intensity off a detrained runner or rider.
+- The library's swim VO2 workouts need 4000 m/wk (2000 after the selector's 50% allowance), which outlasts the 1500 m/wk VO2 unlock. Harmless — no quality slot asks for swim VO2, so those weeks get threshold swimming — and pinned by a test in `tests/test_return_ramp.py`.
+- `schedule.hard_blocks` is only read by the return-mode guarantee pass. The rest of the scheduler still places sessions by day, not by time of day, so the module docstring's claim that hard blocks are respected is aspirational elsewhere.
 - The no-race base rotation is keyed to the ISO week number, so a 53-week ISO year stretches one cycle to five weeks at the year boundary.
 
 ## Fixed in Phase 4 step 1

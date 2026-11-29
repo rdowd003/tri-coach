@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional
 
+from tri.planner.return_mode import INACTIVE, ReturnMode, assess
+
 
 BASE_VOLUME_HOURS = {
     "testing":   [5.0],
@@ -46,6 +48,7 @@ class WeeklyTargets:
     test_variant: str = "short"
     weeks_to_race: int = 0
     has_race: bool = True
+    return_mode: ReturnMode = INACTIVE
 
 
 def weeks_until(target_date: date, today: date) -> int:
@@ -83,6 +86,8 @@ def plan_week(
     force_testing_week: bool = False,
     test_variant: str = "short",
     force_race_sim: bool = False,
+    recent_volume: Optional[dict] = None,
+    volume_known: bool = True,
 ) -> WeeklyTargets:
     # No-race mode: an unset or already-past A-race means there is nothing to count back from,
     # so the week is open-ended base work. Without this, a past date clamps to zero weeks out
@@ -116,6 +121,12 @@ def plan_week(
             else:
                 week_in_phase = 1
 
+    # Return-to-training assessment. A race-sim or testing week is already a fixed template, so
+    # the restrictions only apply to normal weeks.
+    return_mode = INACTIVE
+    if not is_race_sim_week and not is_testing_week:
+        return_mode = assess(recent_volume, volume_known=volume_known)
+
     volumes = BASE_VOLUME_HOURS.get(phase_for_logic, [5.0])
     idx = min(week_in_phase - 1, len(volumes) - 1)
     total_hours = volumes[idx] * volume_scale
@@ -124,6 +135,11 @@ def plan_week(
 
     if recent_tsb is not None and recent_tsb < -20:
         total_hours *= 0.85
+
+    # Return to training: the normal curve assumes a body that's been training. Cut the week
+    # back (stage 1 = 60%, stage 2 = 80%) and drop bricks while there's no base to brick off.
+    if return_mode.active:
+        total_hours *= return_mode.volume_scale
 
     allocation = SPORT_ALLOCATION.get(phase_for_logic, SPORT_ALLOCATION["base"])
     sport_hours = {sport: total_hours * pct for sport, pct in allocation.items()}
@@ -164,7 +180,9 @@ def plan_week(
         total_hours=round(total_hours, 1),
         sport_hours={k: round(v, 1) for k, v in sport_hours.items()},
         quality_session_count=QUALITY_SESSIONS.get(phase_for_logic, 2),
-        brick_count=BRICK_FREQUENCY.get(phase_for_logic, 0),
+        # Quality *slots* survive a return week — the scheduler fills them with easy aerobic
+        # work rather than deleting them, so the week keeps its shape.
+        brick_count=0 if return_mode.near_zero else BRICK_FREQUENCY.get(phase_for_logic, 0),
         notes=notes,
         is_recovery_week=is_recovery,
         is_testing_week=is_testing_week,
@@ -172,4 +190,5 @@ def plan_week(
         test_variant=test_variant,
         weeks_to_race=weeks_out,
         has_race=has_race,
+        return_mode=return_mode,
     )

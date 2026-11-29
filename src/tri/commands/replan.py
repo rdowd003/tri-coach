@@ -211,15 +211,16 @@ def replan_cmd(
         if marks:
             typer.echo(f"  Calendar days — {'; '.join(marks)}")
 
+    recent_volume, _ = fetch_recent_volume_and_tsb()
+
     # Same periodizer numbers as the original plan, then net out what's done.
     full_targets = periodize_week(
         today=monday, a_race_date=a_race_date_from(config),
         has_thresholds=_has_thresholds(config),
         volume_scale=config.get("volume_scale", 1.0),
+        recent_volume=recent_volume,
     )
     targets = remaining_targets(full_targets, locked)
-
-    recent_volume, _ = fetch_recent_volume_and_tsb()
 
     new_plan: WeekPlan = build_week(
         today=monday, targets=targets, library=list(library.values()),
@@ -229,6 +230,10 @@ def replan_cmd(
     )
 
     typer.echo(f"Replan {plan_id} as of {as_of_date} ({as_of_date.strftime('%A')}):")
+    if targets.return_mode.active:
+        typer.echo(f"  ⚠ Return to training — {targets.return_mode.reason}")
+    for reason in new_plan.rejected_reasons:
+        typer.echo(f"  · not scheduled — {reason}")
     d = diff_plans(stored, new_plan.sessions, as_of_date)
     _print_diff(d)
 

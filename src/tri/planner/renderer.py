@@ -429,6 +429,10 @@ def render_overview(plan: WeekPlan, athlete_config: dict) -> str:
         lines.append(f"**A-race:** {a_race.get('name', '')}, {a_race.get('date', '')}")
     lines.append("")
 
+    if t.return_mode.active:
+        lines.append(f"> 🔄 **Return to training** — {t.return_mode.reason}")
+        lines.append("")
+
     if t.is_race_sim_week:
         lines.append("> 🏁 **Race simulation week.** Saturday is a full sprint-distance sim (750m swim → 20km bike → 5km run). The rest of the week supports it: lower volume, Friday rest, easy openers. Treat the sim like race day for fueling and pacing.")
         lines.append("")
