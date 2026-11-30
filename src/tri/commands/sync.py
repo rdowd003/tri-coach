@@ -785,12 +785,10 @@ def stage_notion_push(report: SyncReport, client=None) -> None:
             )
             plan_store.update_notion_sync(pushed.page_ids, pushed.snapshots)
 
-            # Tidy up after an apply or a re-plan: a Moved page nothing points to is a leftover,
-            # and it can share a Session ID with a live row.
-            referenced = {r.notion_page_id for r in plan_store.load_plan(plan_id)
-                          if r.notion_page_id}
-            orphans = notion_sessions.archive_orphan_moved(
-                client, sessions_ds, plan_id, referenced
+            # Tidy up after an apply or a re-plan: leftovers pile up, and a page that shadows a
+            # live row's Session ID can be adopted by a later push.
+            orphans = notion_sessions.archive_superseded(
+                client, sessions_ds, plan_id, plan_store.load_plan(plan_id)
             )
 
             week_row = plan_store.load_plan_week(plan_id)
@@ -801,7 +799,7 @@ def stage_notion_push(report: SyncReport, client=None) -> None:
             plan_store.upsert_plan_week(plan_id, notion_page_id=page_id)
             detail = pushed.detail()
             if orphans:
-                detail += f", {len(orphans)} orphan(s) archived"
+                detail += f", {len(orphans)} superseded page(s) archived"
             details.append(f"{plan_id}: {detail}")
 
         # A row that failed is reported as a stage failure even though the rest went through:

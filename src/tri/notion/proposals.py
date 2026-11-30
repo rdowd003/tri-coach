@@ -345,7 +345,12 @@ def build(
                 # The owner's own move: its row already shows the new date in Notion.
                 proposal.move_resets[old.notion_page_id] = old.day_date.isoformat()
         proposal.carries.append({
+            # The row id is the only unambiguous handle: session_key is plan_id-day-sport, so
+            # two rows on the same day in different slots share it, and resolving by key picked
+            # the wrong row — moving the wrong page (2026-W49 round trip).
+            "from_session_id": old.id,
             "from_session_key": old.session_key,
+            "from_time_of_day": old.time_of_day,
             "to_day": new.day, "to_day_date": new.day_date.isoformat(),
             "to_time_of_day": new.time_of_day, "to_sport": new.sport,
         })
@@ -416,7 +421,11 @@ def apply(proposal: Proposal, monday: date, library: dict, athlete_config: dict,
     )
     plan = WeekPlan(week_of=monday, targets=targets, sessions=sessions)
 
-    before = {s.session_key: s for s in plan_store.load_plan(proposal.plan_id)}
+    rows_before = plan_store.load_plan(proposal.plan_id)
+    before_by_id = {s.id: s for s in rows_before}
+    # Keyed on the slot as well: session_key alone is ambiguous when a day holds two sessions of
+    # one sport, and `load_plan` orders am before pm, so the later row silently won.
+    before_by_slot = {(s.session_key, s.time_of_day): s for s in rows_before}
     plan_store.save_plan(plan)
 
     # A slot retired by an earlier replan keeps status='moved' through the UPSERT (which
@@ -429,15 +438,21 @@ def apply(proposal: Proposal, monday: date, library: dict, athlete_config: dict,
     after = plan_store.load_plan(proposal.plan_id)
     by_slot = {(s.day, s.time_of_day, s.sport): s for s in after}
 
-    carried = []
+    carried, displaced = [], []
     for carry in proposal.carries:
-        old = before.get(carry["from_session_key"])
+        old = before_by_id.get(carry.get("from_session_id"))
+        if old is None:
+            old = before_by_slot.get(
+                (carry.get("from_session_key"), carry.get("from_time_of_day"))
+            )
         new = by_slot.get((carry["to_day"], carry["to_time_of_day"], carry["to_sport"]))
         if old is None or new is None or old.id == new.id:
             continue
-        page_id = plan_store.carry_notion_link(old.id, new.id)
+        page_id, displaced_page = plan_store.carry_notion_link(old.id, new.id)
         if page_id:
             carried.append(page_id)
+        if displaced_page:
+            displaced.append(displaced_page)
 
     retired = retire_stale_sessions(proposal.plan_id, plan)
 
@@ -450,6 +465,7 @@ def apply(proposal: Proposal, monday: date, library: dict, athlete_config: dict,
     return {
         "sessions_written": len(sessions),
         "pages_carried": carried,
+        "pages_displaced": displaced,
         "revived": revived,
         "retired": retired,
         "files": len(files),

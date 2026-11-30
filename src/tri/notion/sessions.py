@@ -161,52 +161,81 @@ def workout_body(workout, athlete_config: dict) -> list:
     return [sc.paragraph(line) for line in text.splitlines() if line.strip()][:100]
 
 
-def find_page_by_session_id(client: NotionClient, data_source_id: str,
-                            short_id: str) -> Optional[str]:
-    """The page whose Session ID equals `short_id`, or None."""
+def find_page_by_session_id(client: NotionClient, data_source_id: str, short_id: str,
+                            exclude: Optional[set] = None) -> Optional[str]:
+    """The page whose Session ID equals `short_id`, or None.
+
+    `exclude` holds page ids other rows already own. A Session ID doesn't include the slot or the
+    day, so two pages can carry the same one after a relocation; adopting a page another row
+    holds crossed the two run pages in 2026-W49. Several matches are fetched so an excluded one
+    doesn't hide a usable page behind it.
+    """
     if not short_id:
         return None
     response = client.query(
         data_source_id,
         filter_={"property": sc.SESSION_ID, "rich_text": {"equals": short_id}},
-        page_size=1,
+        page_size=10,
     )
-    results = response.get("results") or []
-    return results[0]["id"] if results else None
+    exclude = exclude or set()
+    for page in response.get("results") or []:
+        if page.get("id") not in exclude:
+            return page.get("id")
+    return None
 
 
-def archive_orphan_moved(
-    client: NotionClient, data_source_id: str, plan_id: str, referenced_page_ids,
+def archive_superseded(
+    client: NotionClient, data_source_id: str, plan_id: str, rows: list,
 ) -> list:
-    """Trash Moved pages for this week that no planned_sessions row points to.
+    """Trash this week's pages that no live session needs any more.
 
-    A superseded row keeps its page so the week reads as history, and that's fine — those pages
-    *are* referenced. The ones this removes are leftovers: a page whose row was deleted, or whose
-    page was carried to the session's new row. They pile up, and worse, `Session ID` ignores the
-    slot and the day, so a leftover can share an id with a live row — `find_page_by_session_id`
-    returns the first match, so the push could re-adopt the stale page instead of the live one.
+    Two kinds go, both found from one query over the week:
 
-    Only `Moved` pages are touched. A `Planned` page nothing points to might be the owner's own,
-    and guessing about it would be the wrong kind of tidy. Trashing is recoverable in Notion.
+    1. **A `Moved` page no row points to.** A leftover: its row was deleted, or its page was
+       carried to the session's new row. These accumulate.
+    2. **An unreferenced page whose `Session ID` a referenced page also carries.** A shadow.
+       `Session ID` encodes only plan, day and sport, so after a relocation two pages can share
+       one — and `find_page_by_session_id` returns the first match, so the push can adopt the
+       stale page. That is what crossed the two run pages in 2026-W49.
+
+    A page a row points to is never touched, so a superseded session that still owns its page
+    stays visible as history. An unreferenced `Planned` page that shadows nothing is also left
+    alone: it may be the owner's own. Trashing is recoverable in Notion's UI.
     """
-    referenced = set(referenced_page_ids)
-    orphans = []
-    pages = client.iter_query(data_source_id, filter_={"and": [
-        {"property": sc.SESSION_WEEK, "rich_text": {"equals": plan_id}},
-        {"property": sc.SESSION_STATUS, "select": {"equals": sc.STATUS_MOVED}},
-    ]})
+    referenced = {r.notion_page_id for r in rows if r.notion_page_id}
+    pages = list(client.iter_query(data_source_id, filter_={
+        "property": sc.SESSION_WEEK, "rich_text": {"equals": plan_id},
+    }))
+
+    live_session_ids = {
+        sc.read_rich_text(p.get("properties", {}).get(sc.SESSION_ID))
+        for p in pages if p.get("id") in referenced
+    }
+    live_session_ids.discard("")
+
+    trashed = []
     for page in pages:
         page_id = page.get("id")
         if not page_id or page_id in referenced:
             continue
+        props = page.get("properties", {})
+        status = sc.read_select(props.get(sc.SESSION_STATUS))
+        session_id = sc.read_rich_text(props.get(sc.SESSION_ID))
+
+        leftover = status == sc.STATUS_MOVED
+        shadow = session_id in live_session_ids
+        if not (leftover or shadow):
+            continue
+
         try:
             client.update_page(page_id, in_trash=True)
-            orphans.append(page_id)
-            log.info("Trashed orphaned Moved page %s in %s", page_id, plan_id)
+            trashed.append(page_id)
+            log.info("Trashed %s page %s in %s",
+                     "shadowing" if shadow else "orphaned Moved", page_id, plan_id)
         except NotionError as e:
             if not is_page_gone(e):
                 raise
-    return orphans
+    return trashed
 
 
 def upsert_sessions(
@@ -224,6 +253,8 @@ def upsert_sessions(
     """
     result = SessionPushResult()
     actuals = actuals or {}
+    # Pages other rows in this week already own. A row without a page must not adopt one of them.
+    owned_elsewhere = {s.notion_page_id for s in sessions if s.notion_page_id}
 
     for stored in sessions:
         # A superseded row with no page is history, not a session. Looking one up by `short_id`
@@ -239,7 +270,7 @@ def upsert_sessions(
 
         try:
             page_id = stored.notion_page_id or find_page_by_session_id(
-                client, data_source_id, stored.short_id
+                client, data_source_id, stored.short_id, exclude=owned_elsewhere,
             )
 
             patched = False

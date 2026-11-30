@@ -483,7 +483,7 @@ def load_last_proposal(
 
 def carry_notion_link(
     from_row_id: int, to_row_id: int, session: Optional[Session] = None
-) -> Optional[str]:
+) -> tuple:
     """Move a session's Notion page and feedback onto the row that replaces it.
 
     When an approved replan moves a session, the same page has to follow it: the owner's notes
@@ -491,7 +491,10 @@ def carry_notion_link(
     sessions. The old row keeps its history in Postgres but stops being mirrored — its page id is
     cleared, so the push ignores it.
 
-    Returns the page id that was carried, or None when there was nothing to carry.
+    Returns `(carried_page_id, displaced_page_id)`. The destination may already hold a different
+    page — a session moved back onto a slot that was mirrored before. The moved session's own page
+    wins, and the one it displaces is returned so the caller can archive it rather than leaving it
+    behind to shadow a live row's Session ID.
     """
     import json
 
@@ -500,8 +503,15 @@ def carry_notion_link(
             SELECT notion_page_id, notion_pushed FROM planning.planned_sessions WHERE id = :id
         """), {"id": from_row_id}).mappings().first()
         if not row or not row["notion_page_id"]:
-            return None
+            return (None, None)
         page_id, pushed = row["notion_page_id"], row["notion_pushed"]
+
+        destination = sess.execute(text("""
+            SELECT notion_page_id FROM planning.planned_sessions WHERE id = :id
+        """), {"id": to_row_id}).mappings().first()
+        displaced = (destination or {}).get("notion_page_id")
+        if displaced == page_id:
+            displaced = None
 
         # The unique index allows one row per page, so release it before claiming it.
         sess.execute(text("""
@@ -530,7 +540,10 @@ def carry_notion_link(
             UPDATE planning.session_feedback SET session_id = :to_id WHERE session_id = :from_id
         """), {"to_id": to_row_id, "from_id": from_row_id})
 
-    return page_id
+    if displaced:
+        log.info("Page %s displaced from row %s by the carried page %s",
+                 displaced, to_row_id, page_id)
+    return (page_id, displaced)
 
 
 def revive_planned(plan_id: str, slots, session: Optional[Session] = None) -> int:

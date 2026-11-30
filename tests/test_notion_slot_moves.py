@@ -333,10 +333,10 @@ def test_the_summary_counts_every_kind_of_change(library):
     assert len(diff["added"]) == 1        # the sunday bike is new
 
 
-# === leftover Moved pages are archived ===
+# === superseded pages are archived ===
 
-class MovedPages:
-    """Transport answering a Moved-pages query, recording what gets trashed."""
+class WeekPages:
+    """Transport answering a week query, recording what gets trashed."""
 
     def __init__(self, pages):
         self.pages = pages
@@ -356,10 +356,10 @@ class MovedPages:
         return 200, {"id": page_id}
 
 
-def _page(page_id, short_id="v3xkayr"):
+def _notion_page(page_id, short_id="v3xkayr", status=sc.STATUS_MOVED):
     return {"id": page_id, "properties": {
         sc.SESSION_ID: {"rich_text": [{"plain_text": short_id}]},
-        sc.SESSION_STATUS: {"select": {"name": sc.STATUS_MOVED}},
+        sc.SESSION_STATUS: {"select": {"name": status}},
     }}
 
 
@@ -370,67 +370,130 @@ def _client(transport):
 
 
 def test_an_unreferenced_moved_page_is_trashed():
-    transport = MovedPages([_page("page_orphan")])
-    orphans = ns.archive_orphan_moved(_client(transport), "ds", PLAN_ID, set())
+    transport = WeekPages([_notion_page("page_orphan")])
+    trashed = ns.archive_superseded(_client(transport), "ds", PLAN_ID, [])
 
-    assert orphans == ["page_orphan"]
+    assert trashed == ["page_orphan"]
     assert transport.trashed == ["page_orphan"]
 
 
 def test_a_referenced_moved_page_is_kept():
-    """A superseded row keeps its page so the week reads as history."""
-    transport = MovedPages([_page("page_kept")])
-    orphans = ns.archive_orphan_moved(_client(transport), "ds", PLAN_ID, {"page_kept"})
+    """A superseded row that still owns its page stays visible as history."""
+    transport = WeekPages([_notion_page("page_kept")])
+    rows = [_stored(status="moved", notion_page_id="page_kept")]
 
-    assert orphans == []
+    assert ns.archive_superseded(_client(transport), "ds", PLAN_ID, rows) == []
     assert transport.trashed == []
 
 
-def test_the_query_asks_only_for_this_week_and_only_for_moved():
-    transport = MovedPages([])
-    ns.archive_orphan_moved(_client(transport), "ds", PLAN_ID, set())
-
-    clauses = transport.queries[0]["filter"]["and"]
-    assert {"property": sc.SESSION_WEEK, "rich_text": {"equals": PLAN_ID}} in clauses
-    assert {"property": sc.SESSION_STATUS,
-            "select": {"equals": sc.STATUS_MOVED}} in clauses
+def test_the_query_asks_for_this_week():
+    transport = WeekPages([])
+    ns.archive_superseded(_client(transport), "ds", PLAN_ID, [])
+    assert transport.queries[0]["filter"] == {
+        "property": sc.SESSION_WEEK, "rich_text": {"equals": PLAN_ID}
+    }
 
 
-def test_an_orphan_sharing_a_session_id_with_a_live_row_is_trashed():
-    """The hazard: Session ID ignores the slot, so a leftover can shadow a live row and
-    find_page_by_session_id would hand the push the stale page."""
-    transport = MovedPages([_page("page_orphan", short_id="v3xkayr")])
-    live_page = "page_live"          # the live row holding the same Session ID
+def test_a_page_shadowing_a_live_session_id_is_trashed():
+    """The 2026-W49 crossing: two pages carried one Session ID, and the push adopted the stale
+    one. A shadow goes even when its Status still reads Planned."""
+    transport = WeekPages([
+        _notion_page("page_live", short_id="xqbekfy", status=sc.STATUS_PLANNED),
+        _notion_page("page_shadow", short_id="xqbekfy", status=sc.STATUS_PLANNED),
+    ])
+    rows = [_stored(short_id="xqbekfy", notion_page_id="page_live")]
 
-    orphans = ns.archive_orphan_moved(_client(transport), "ds", PLAN_ID, {live_page})
+    trashed = ns.archive_superseded(_client(transport), "ds", PLAN_ID, rows)
 
-    assert orphans == ["page_orphan"]
-    assert live_page not in transport.trashed
+    assert trashed == ["page_shadow"]
+    assert "page_live" not in transport.trashed
+
+
+def test_an_unreferenced_planned_page_shadowing_nothing_is_left_alone():
+    """It may be the owner's own page; guessing about it is the wrong kind of tidy."""
+    transport = WeekPages([
+        _notion_page("page_live", short_id="xqbekfy", status=sc.STATUS_PLANNED),
+        _notion_page("page_mine", short_id="zzzzzzz", status=sc.STATUS_PLANNED),
+    ])
+    rows = [_stored(short_id="xqbekfy", notion_page_id="page_live")]
+
+    assert ns.archive_superseded(_client(transport), "ds", PLAN_ID, rows) == []
 
 
 def test_nothing_else_is_written():
-    transport = MovedPages([_page("page_orphan")])
-    ns.archive_orphan_moved(_client(transport), "ds", PLAN_ID, set())
+    transport = WeekPages([_notion_page("page_orphan")])
+    ns.archive_superseded(_client(transport), "ds", PLAN_ID, [])
     assert transport.other_writes == [], "archiving must not touch properties"
 
 
 def test_a_gone_page_is_not_an_error():
-    class AlreadyGone(MovedPages):
+    class AlreadyGone(WeekPages):
         def __call__(self, method, url, body, headers):
             if url.endswith("/query"):
                 return 200, {"results": self.pages, "has_more": False}
             return 404, {"code": "object_not_found", "message": "Could not find page"}
 
-    transport = AlreadyGone([_page("page_vanished")])
-    assert ns.archive_orphan_moved(_client(transport), "ds", PLAN_ID, set()) == []
+    transport = AlreadyGone([_notion_page("page_vanished")])
+    assert ns.archive_superseded(_client(transport), "ds", PLAN_ID, []) == []
 
 
 def test_a_second_run_finds_nothing():
     """Trashed pages drop out of the query, so this is idempotent."""
-    transport = MovedPages([_page("page_orphan")])
+    transport = WeekPages([_notion_page("page_orphan")])
     client = _client(transport)
-    ns.archive_orphan_moved(client, "ds", PLAN_ID, set())
+    ns.archive_superseded(client, "ds", PLAN_ID, [])
 
-    transport.pages = []            # Notion no longer returns a trashed page
-    assert ns.archive_orphan_moved(client, "ds", PLAN_ID, set()) == []
+    transport.pages = []
+    assert ns.archive_superseded(client, "ds", PLAN_ID, []) == []
     assert transport.trashed == ["page_orphan"]
+
+
+# === a live row never adopts a page another row holds ===
+
+def test_a_row_without_a_page_skips_pages_other_rows_own():
+    """find_page_by_session_id returned the first match, which crossed the two run pages."""
+    queried = []
+
+    def transport(method, url, body, headers):
+        if url.endswith("/query"):
+            queried.append(body)
+            return 200, {"results": [{"id": "page_taken"}, {"id": "page_free"}],
+                         "has_more": False}
+        return 200, {"id": "page_free"}
+
+    found = ns.find_page_by_session_id(_client(transport), "ds", "v3xkayr",
+                                       exclude={"page_taken"})
+    assert found == "page_free"
+
+
+def test_no_page_is_adopted_when_every_match_is_taken():
+    def transport(method, url, body, headers):
+        if url.endswith("/query"):
+            return 200, {"results": [{"id": "page_taken"}], "has_more": False}
+        return 200, {"id": "page_new"}
+
+    assert ns.find_page_by_session_id(_client(transport), "ds", "v3xkayr",
+                                      exclude={"page_taken"}) is None
+
+
+def test_the_push_excludes_pages_its_own_rows_hold(library, athlete_config):
+    """A live row with no page must not take the page the moved row still holds."""
+    creates = []
+
+    def transport(method, url, body, headers):
+        if url.endswith("/query"):
+            return 200, {"results": [{"id": "page_held"}], "has_more": False}
+        if method == "POST" and url.endswith("/pages"):
+            creates.append(body)
+            return 200, {"id": "page_fresh"}
+        return 200, {"id": "page_held"}
+
+    sessions = [
+        _stored(id=1, time_of_day="pm", status="moved", notion_page_id="page_held"),
+        _stored(id=2, time_of_day="am", notion_page_id=None),
+    ]
+    result = ns.upsert_sessions(_client(transport), "ds", sessions, library, athlete_config)
+
+    assert result.page_ids[2] == "page_fresh", "a new page, not the one the moved row holds"
+    assert result.page_ids.get(1) == "page_held"
+    assert len(creates) == 1

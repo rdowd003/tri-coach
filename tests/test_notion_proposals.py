@@ -282,9 +282,10 @@ def two_rows(db):
 
 def test_page_and_feedback_follow_the_session(db, two_rows):
     source, dest = two_rows
-    carried = plan_store.carry_notion_link(source.id, dest.id, session=db)
+    carried, displaced = plan_store.carry_notion_link(source.id, dest.id, session=db)
 
     assert carried == "page_run"
+    assert displaced is None
     rows = {r.id: r for r in plan_store.load_plan(PLAN_ID, session=db)}
     assert rows[dest.id].notion_page_id == "page_run"
     assert rows[source.id].notion_page_id is None        # no longer mirrored
@@ -310,4 +311,19 @@ def test_carrying_replaces_feedback_already_on_the_destination(db, two_rows):
 
 def test_carrying_nothing_is_a_no_op(db, two_rows):
     source, dest = two_rows
-    assert plan_store.carry_notion_link(dest.id, source.id, session=db) is None
+    assert plan_store.carry_notion_link(dest.id, source.id, session=db) == (None, None)
+
+
+def test_the_destination_s_own_page_is_displaced_not_silently_lost(db, two_rows):
+    """A session moved back onto a slot that was mirrored before: the moved session's page wins,
+    and the page it displaces is returned so the caller can archive it."""
+    source, dest = two_rows
+    plan_store.update_notion_sync({dest.id: "page_old_swim"}, session=db)
+
+    carried, displaced = plan_store.carry_notion_link(source.id, dest.id, session=db)
+
+    assert carried == "page_run"
+    assert displaced == "page_old_swim"
+    rows = {r.id: r for r in plan_store.load_plan(PLAN_ID, session=db)}
+    assert rows[dest.id].notion_page_id == "page_run"
+    assert rows[source.id].notion_page_id is None

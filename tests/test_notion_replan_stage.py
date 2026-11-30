@@ -15,6 +15,7 @@ import yaml
 from tri.commands import sync
 from tri.notion import proposals as pr
 from tri.notion import schema as sc
+from tri.notion import sessions as ns
 from tri.planner import plan_store
 
 PROJECT_ROOT = Path(__file__).parent.parent
@@ -571,3 +572,90 @@ def test_a_move_request_never_ends_as_nothing_to_propose(db, week, notion_ready,
     stage = _run_stage(_report(moves=[]), notion_ready, monkeypatch)
     assert stage.detail != "nothing to propose"
     assert "2099-W02" in stage.detail
+
+
+# === the round trip: A -> B -> A keeps one page throughout ===
+
+def test_a_move_there_and_back_keeps_one_page(db, week, notion_ready, monkeypatch):
+    """2026-W49 test C: moving the run to Saturday and back crossed two pages, because the carry
+    resolved its source row by `session_key` — which two rows on one day share — and the vacated
+    slot's leftover page was still there to be adopted.
+
+    One page, the same id throughout, correct title, date and status at each end.
+    """
+    run_row = next(r for r in week if r.sport == "run")
+    original_page = run_row.notion_page_id
+    original_date = run_row.day_date
+    saturday = MONDAY + timedelta(days=5)
+
+    def _page_holder():
+        """Follow the page, not "the run": a sparse week also gets gap-filling runs added."""
+        return next((r for r in plan_store.load_plan(PLAN_ID, session=db)
+                     if r.notion_page_id == original_page), None)
+
+    def _move_to(target, row):
+        plan_store.acknowledge_notion_date(row.id, row.notion_pushed or {}, target, session=db)
+        _run_stage(_report(moves=[]), notion_ready, monkeypatch)
+        notion_ready.flags[sc.WEEK_APPROVE_REPLAN] = {"checkbox": True}
+        stage = _run_stage(_report(moves=[]), notion_ready, monkeypatch)
+        notion_ready.flags[sc.WEEK_APPROVE_REPLAN] = {"checkbox": False}
+        return stage
+
+    # --- there ---
+    stage = _move_to(saturday, run_row)
+    assert "applied" in stage.detail, stage.detail
+
+    moved = _page_holder()
+    assert moved is not None, "the page must follow the session, not stay behind"
+    assert moved.day_date == saturday
+    assert moved.sport == "run" and moved.status == "planned"
+
+    # --- and back ---
+    stage = _move_to(original_date, moved)
+    assert "applied" in stage.detail, stage.detail
+
+    back = _page_holder()
+    assert back is not None, "the page came back with the session"
+    assert back.day_date == original_date
+    assert back.sport == "run" and back.status == "planned"
+
+    # One live row owns that page, and no other row holds it.
+    rows = plan_store.load_plan(PLAN_ID, session=db)
+    holders = [r for r in rows if r.notion_page_id == original_page]
+    assert len(holders) == 1
+    assert holders[0].status == "planned"
+
+    # The properties the push would write for it describe Wednesday, planned, on the right date.
+    props = ns.session_properties(back, None)
+    assert props[sc.SESSION_STATUS] == {"select": {"name": sc.STATUS_PLANNED}}
+    assert props[sc.SESSION_DATE] == {"date": {"start": original_date.isoformat()}}
+    assert "Wed" in sc.read_title({"title": [
+        {"plain_text": props[sc.SESSION_TITLE]["title"][0]["text"]["content"]}]})
+    assert back.short_id == run_row.short_id, "the Session ID is the slot's, and it came back"
+    assert back.id == run_row.id or back.day == run_row.day
+
+
+def test_the_round_trip_leaves_no_second_page_to_adopt(db, week, notion_ready, monkeypatch):
+    """After the round trip, any row that still exists for the vacated slot must hold no page —
+    otherwise the next push can adopt it through the shared Session ID."""
+    run_row = next(r for r in week if r.sport == "run")
+    saturday = MONDAY + timedelta(days=5)
+
+    original_page = run_row.notion_page_id
+    for target in (saturday, run_row.day_date):
+        current = next(r for r in plan_store.load_plan(PLAN_ID, session=db)
+                       if r.notion_page_id == original_page)
+        plan_store.acknowledge_notion_date(current.id, current.notion_pushed or {}, target,
+                                           session=db)
+        _run_stage(_report(moves=[]), notion_ready, monkeypatch)
+        notion_ready.flags[sc.WEEK_APPROVE_REPLAN] = {"checkbox": True}
+        _run_stage(_report(moves=[]), notion_ready, monkeypatch)
+        notion_ready.flags[sc.WEEK_APPROVE_REPLAN] = {"checkbox": False}
+
+    rows = plan_store.load_plan(PLAN_ID, session=db)
+    holders = [r for r in rows if r.notion_page_id == original_page]
+    assert len(holders) == 1, "exactly one row owns the page"
+    assert holders[0].status == "planned"
+    # No superseded run row keeps a page to be adopted through the shared Session ID.
+    assert all(r.notion_page_id is None
+               for r in rows if r.sport == "run" and r.status == "moved")
