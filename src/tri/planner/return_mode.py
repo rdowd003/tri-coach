@@ -51,7 +51,11 @@ NEAR_ZERO_FLOORS = {"swim": 400.0, "bike": 20.0, "run": 1.5}
 
 # Out of return mode but below this: tempo and threshold are back, VO2 is not. A volume band
 # stands in for "the first week back" because there's no stored state to count weeks with.
-VO2_UNLOCK = {"swim": 1500.0, "bike": 75.0, "run": 6.0}
+#
+# Run is 5.0, not 6.0: a normal week's run volume sits around 6–7 mi/wk and its 28-day average
+# dips to ~5.5 when a 45-minute run lands in the window, so a 6.0 band made ordinary weeks
+# relabel themselves "stage 3 — VO2 held back for run". 5.0 clears the steady state.
+VO2_UNLOCK = {"swim": 1500.0, "bike": 75.0, "run": 5.0}
 
 # Weekly-hour multiplier per stage. Stage 1 is a genuine restart; stage 2 is still conservative;
 # stage 3 is normal volume with VO2 still held back.
@@ -117,6 +121,16 @@ class ReturnMode:
         if self.vo2_held_back(sport):
             return list(VO2_FOCI)
         return []
+
+    def short_label(self) -> str:
+        """A few words for a surface with no room for `reason` — e.g. the Notion week Summary."""
+        if not self.active:
+            return ""
+        if self.near_zero:
+            return "stage 1 of 3 (near zero)"
+        if self.sports:
+            return f"stage 2 of 3 (rebuilding {', '.join(sorted(self.sports))})"
+        return f"stage 3 of 3 (VO2 held back for {', '.join(sorted(self.no_vo2_sports))})"
 
     def session_cap_min(self) -> Optional[float]:
         """Longest single session this stage allows, or None for no cap."""

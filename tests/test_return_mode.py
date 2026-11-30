@@ -26,7 +26,10 @@ ZERO = {"swim_m_per_week": 0.0, "bike_min_per_week": 0.0, "run_mi_per_week": 0.0
 HEALTHY = {"swim_m_per_week": 6000.0, "bike_min_per_week": 180.0, "run_mi_per_week": 15.0}
 SWIM_BEHIND = {"swim_m_per_week": 600.0, "bike_min_per_week": 120.0, "run_mi_per_week": 12.0}
 # Everything just cleared its return threshold but nothing has cleared the VO2 band yet.
-JUST_BACK = {"swim_m_per_week": 1250.0, "bike_min_per_week": 60.0, "run_mi_per_week": 5.0}
+JUST_BACK = {"swim_m_per_week": 1250.0, "bike_min_per_week": 60.0, "run_mi_per_week": 4.5}
+# What a normal week's 28-day averages look like in steady state. Run dips to ~5.5 when a
+# 45-minute run lands in the window, which is why its VO2 band is 5.0 and not 6.0.
+STEADY_STATE = {"swim_m_per_week": 2000.0, "bike_min_per_week": 140.0, "run_mi_per_week": 5.5}
 
 INTENSITY = ("threshold", "vo2", "tempo", "race_prep")
 
@@ -105,6 +108,15 @@ def test_vo2_unlock_is_above_the_return_threshold():
     """Otherwise stage 3 could never happen — a sport would clear both bands at once."""
     for sport in rm.SPORTS:
         assert rm.VO2_UNLOCK[sport] > rm.RETURN_THRESHOLDS[sport]
+
+
+def test_steady_state_volume_is_not_return_mode():
+    """A normal week must not relabel itself 'stage 3'. Run's 28-day average oscillates around
+    5.5–7 mi in steady state, so its VO2 band sits at 5.0 rather than 6.0."""
+    assert assess(STEADY_STATE) == INACTIVE
+    for run_mi in (5.0, 5.5, 6.3, 7.1):
+        volume = {**STEADY_STATE, "run_mi_per_week": run_mi}
+        assert assess(volume) == INACTIVE, f"run {run_mi} mi/wk read as return mode"
 
 
 def test_unknown_volume_is_inactive():

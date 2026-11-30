@@ -65,7 +65,13 @@ averages `fetch_recent_volume_and_tsb` already computes (28-day sum ÷ 4).
 | --- | --- | --- | --- |
 | Swim | 1000 m/wk | 400 m/wk | 1500 m/wk |
 | Bike | 50 min/wk | 20 min/wk | 75 min/wk |
-| Run | 4 mi/wk | 1.5 mi/wk | 6 mi/wk |
+| Run | 4 mi/wk | 1.5 mi/wk | 5 mi/wk |
+
+Run's VO2 band is 5 mi/wk, not 6: a normal week's 28-day run average oscillates between about
+5.5 and 7 mi, so a 6 mi band made ordinary weeks relabel themselves "stage 3 — VO2 held back for
+run". A consequence is that run can clear its return threshold and its VO2 band in consecutive
+weeks, so a distinct stage-3 week isn't guaranteed to appear in a ramp; the ordering is what's
+asserted (VO2 never arrives before a sport is out of return mode).
 
 Three stages, and the **stage is printed, not a week number** — the planner sees only current
 volume, with no stored history to count ramp weeks from.
@@ -75,8 +81,12 @@ volume, with no stored history to count ramp weeks from.
 - **Stage 3** (all sports back, at least one below its VO2 unlock): tempo and threshold return, VO2 waits one more volume band. This band is what stands in for "the first week back".
 
 **A return week never exceeds `targets.total_hours`.** Every placement path — quality slot, long
-session, fill loop, guarantee pass — consults one cap: the smallest of the stage's session cap,
-the week's unspent minutes, the sport's unspent minutes, and 30 min for the first run in stage 1.
+session, fill loop, guarantee pass — consults one hard cap: the smallest of the stage's session
+cap, the week's unspent minutes (less a 25 min reserve per quota session still owed), and 30 min
+for the first run in stage 1. The sport's own unspent minutes are a *preference* that shapes the
+ask, not a limit — as a hard limit they deleted the Sunday ride outright. The long session aims
+at the hard cap rather than the sport's leftovers, or its tolerance window falls below every Z2
+ride and the slot picks whatever scores best.
 Stage 1 allows no session over 60 min and stage 2 none over 90; the long ride is shrunk or
 dropped accordingly. Stages 1 and 2 only — stage 3 is normal volume and plans like a normal week.
 `SelectionCriteria.max_duration_min` is the hard ceiling behind this, because `duration_min` plus
@@ -91,11 +101,11 @@ of a day whose hard block runs into the evening (Tue/Thu school).
 
 The swim return threshold sits above the library's own lowest swim gate (750 m) so that leaving
 return mode can't land in a dead zone where normal selection still fails. On prescribed volume
-swim and bike exit return mode entering week 3, run entering week 4, and VO2 returns in week 5.
-Run is a week behind the others because it gets one capped session rather than two — chosen
-deliberately (149c522 review) over raising the quota to pull it into week 3. All of it is
-asserted by `tests/test_return_ramp.py`, which simulates the ramp under two easy-pace
-assumptions and checks the exit weeks don't move between them.
+bike and run exit return mode entering week 3, swim entering week 4, and everything is cleared
+for VO2 by week 5. Swim is the late one because the one-double-day rule costs it a second session
+in some weeks. `tests/test_return_ramp.py` simulates the ramp under two easy-pace assumptions and
+asserts the exit week doesn't move between them; per-sport weeks aren't pinned, since run's
+week-3 margin is 4.1 mi against a 4.0 threshold at the slower pace.
 
 **Availability.** The tri-coach calendar is write-mostly. Planning reads back only all-day `[free]` and `[blocked]` events, and `[blocked]` wins a collision. Timed events and other calendars are ignored.
 
@@ -115,12 +125,13 @@ assumptions and checks the exit weeks don't move between them.
 
 - Feel, RPE and notes are ingested from Garmin but the planner does not read them.
 - `tri match` treats any well-formed tag as matched without checking that the slot exists, and does not know about tagless matching — `tri sync` is the accurate view of completion now.
-- The swim selector logs a WARNING when a fallback succeeds. It should be DEBUG or INFO.
+- The selector still logs `require_threshold_focus=True but no quality workout` at WARNING once per duration-tolerance retry (three times per gated quality slot). Same retry-loop noise as the `no workout for sport=` message that moved to DEBUG; it should follow.
 - 174 of 203 swim intervals have no pace target, which limits what a watch push can show for swims.
 - Tagless matching pairs same-sport sessions by start time, not by which workout was actually done. Two runs on one day could be attributed to the wrong slots; a tag on either fixes it.
 - Only swim workouts carry volume prerequisites; bike and run gate on nothing. So return mode is the only thing keeping intensity off a detrained runner or rider.
 - The library's swim VO2 workouts need 4000 m/wk (2000 after the selector's 50% allowance), which outlasts the 1500 m/wk VO2 unlock. Harmless — no quality slot asks for swim VO2, so those weeks get threshold swimming — and pinned by a test in `tests/test_return_ramp.py`.
-- A stage-1 week lands well under its hour target (130 of 198 min for the week of 2026-11-30): the caps rule out the long ride, and the fill loop only asks for `endurance`, so the shortest remaining budget can't be spent on a 20–30 min recovery session. Under target is the safe direction, but the week is thinner than it needs to be.
+- A stage-1 week lands a little under its hour target (190 of 198 min for the week of 2026-11-30). The fill loop only ever asks for `endurance`, so a small remaining budget can't be spent on a 20–30 min recovery session. Under target is the safe direction.
+- Swim's second easy session is dropped in some return weeks because the fill loop takes the open days before the guarantee pass runs, and only one double day is allowed. It's reported in `plan.rejected_reasons`, never silent, and it delays swim's exit from return mode to week 4.
 - `schedule.hard_blocks` is only read by the return-mode guarantee pass. The rest of the scheduler still places sessions by day, not by time of day, so the module docstring's claim that hard blocks are respected is aspirational elsewhere.
 - The no-race base rotation is keyed to the ISO week number, so a 53-week ISO year stretches one cycle to five weeks at the year boundary.
 

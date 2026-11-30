@@ -64,6 +64,8 @@ class StoredSession:
     calendar_event_id: Optional[str] = None
     created_by_run: Optional[int] = None
     id: Optional[int] = None
+    notion_page_id: Optional[str] = None
+    notion_pushed: Optional[dict] = None
 
 
 @contextmanager
@@ -145,7 +147,8 @@ def load_plan(plan_id: str, session: Optional[Session] = None) -> list[StoredSes
     sql = text("""
         SELECT id, plan_id, day_date, day, time_of_day, sport, session_key, short_id, workout_id,
                strength_class, target_tss, is_strength, is_test, is_race_sim, is_rest, note,
-               status, varied, actual_activity_id, calendar_event_id, created_by_run
+               status, varied, actual_activity_id, calendar_event_id, created_by_run,
+               notion_page_id, notion_pushed
         FROM planning.planned_sessions
         WHERE plan_id = :plan_id
         ORDER BY day_date, time_of_day
@@ -179,6 +182,8 @@ def _row_to_stored(r) -> StoredSession:
         actual_activity_id=r["actual_activity_id"],
         calendar_event_id=r["calendar_event_id"],
         created_by_run=r["created_by_run"],
+        notion_page_id=r["notion_page_id"],
+        notion_pushed=r["notion_pushed"],
     )
 
 
@@ -222,6 +227,105 @@ def update_calendar_event_ids(
                 SET calendar_event_id = :event_id, updated_at = now()
                 WHERE id = :id
             """), {"event_id": event_id, "id": row_id})
+
+
+def update_notion_sync(
+    page_ids: dict, snapshots: Optional[dict] = None, session: Optional[Session] = None
+) -> None:
+    """Persist notion_page_id / notion_synced_at / notion_pushed per planned_sessions.id.
+
+    `notion_pushed` is what makes the pull side able to tell an owner edit from our own echo.
+    """
+    import json
+
+    if not page_ids:
+        return
+    snapshots = snapshots or {}
+    with _session_scope(session) as sess:
+        for row_id, page_id in page_ids.items():
+            sess.execute(text("""
+                UPDATE planning.planned_sessions
+                SET notion_page_id = :page_id,
+                    notion_synced_at = now(),
+                    notion_pushed = CAST(:pushed AS JSONB),
+                    updated_at = now()
+                WHERE id = :id
+            """), {
+                "page_id": page_id,
+                "pushed": json.dumps(snapshots[row_id]) if row_id in snapshots else None,
+                "id": row_id,
+            })
+
+
+@dataclass
+class PlanWeekRow:
+    """In-memory mirror of one planning.plan_weeks row."""
+
+    plan_id: str
+    notion_page_id: Optional[str] = None
+    notion_synced_at: Optional[object] = None
+    approve_replan_last_seen: bool = False
+    last_pulled_at: Optional[object] = None
+
+
+def load_plan_week(plan_id: str, session: Optional[Session] = None) -> Optional[PlanWeekRow]:
+    with _session_scope(session) as sess:
+        row = sess.execute(text("""
+            SELECT plan_id, notion_page_id, notion_synced_at, approve_replan_last_seen,
+                   last_pulled_at
+            FROM planning.plan_weeks WHERE plan_id = :plan_id
+        """), {"plan_id": plan_id}).mappings().first()
+    return PlanWeekRow(**row) if row else None
+
+
+def upsert_plan_week(
+    plan_id: str,
+    notion_page_id: Optional[str] = None,
+    approve_replan_last_seen: Optional[bool] = None,
+    last_pulled_at: Optional[object] = None,
+    session: Optional[Session] = None,
+) -> None:
+    """Create or update the plan_weeks row. Only the arguments passed are changed."""
+    with _session_scope(session) as sess:
+        sess.execute(text("""
+            INSERT INTO planning.plan_weeks (plan_id, notion_page_id, approve_replan_last_seen,
+                                             last_pulled_at)
+            VALUES (:plan_id, :page_id, COALESCE(:approve, FALSE), :last_pulled)
+            ON CONFLICT (plan_id) DO UPDATE SET
+                notion_page_id = COALESCE(EXCLUDED.notion_page_id,
+                                          planning.plan_weeks.notion_page_id),
+                notion_synced_at = CASE WHEN EXCLUDED.notion_page_id IS NOT NULL
+                                        THEN now() ELSE planning.plan_weeks.notion_synced_at END,
+                approve_replan_last_seen = COALESCE(:approve,
+                                              planning.plan_weeks.approve_replan_last_seen),
+                last_pulled_at = COALESCE(EXCLUDED.last_pulled_at,
+                                          planning.plan_weeks.last_pulled_at),
+                updated_at = now()
+        """), {
+            "plan_id": plan_id, "page_id": notion_page_id,
+            "approve": approve_replan_last_seen, "last_pulled": last_pulled_at,
+        })
+
+
+def load_awaiting_proposal(plan_id: str, session: Optional[Session] = None) -> Optional[dict]:
+    """The replan proposal awaiting approval for this week, or None.
+
+    Used by the push to decide whether the week's Replan select is the owner's business
+    ("Awaiting approval", leave it) or ours to reset to "None". Part 4 builds on it.
+    """
+    try:
+        with _session_scope(session) as sess:
+            row = sess.execute(text("""
+                SELECT id, plan_id, as_of, proposal, summary, status, created_at
+                FROM planning.replan_proposals
+                WHERE plan_id = :plan_id AND status = 'awaiting'
+                ORDER BY created_at DESC LIMIT 1
+            """), {"plan_id": plan_id}).mappings().first()
+        return dict(row) if row else None
+    except Exception as e:
+        # Pre-migration-008 database: treat as no proposal rather than failing the push.
+        log.warning("Could not read replan proposals (%s)", e)
+        return None
 
 
 def mark_moved(session_ids, session: Optional[Session] = None) -> None:

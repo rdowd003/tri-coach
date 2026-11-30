@@ -124,11 +124,19 @@ def test_stage_order(store, ingest, rebuilds, no_push):
     ]
 
 
-def test_notion_and_garmin_push_are_stubs(store, ingest, rebuilds, no_push):
+def test_remaining_stubs_say_which_step_owns_them(store, ingest, rebuilds, no_push):
     report = sync.run_sync(TUESDAY)
-    assert _statuses(report)["notion pull"] == sync.STUB
-    assert _statuses(report)["notion push"] == sync.STUB
-    assert _statuses(report)["garmin push"] == sync.STUB
+    assert _statuses(report)["notion pull"] == sync.STUB     # part 3
+    assert _statuses(report)["garmin push"] == sync.STUB     # step 4
+
+
+def test_notion_push_skips_when_not_configured(store, ingest, rebuilds, no_push):
+    """The conftest no_network guard keeps notion_configured False, which is also what a
+    machine without a token sees: the stage skips rather than failing the sync."""
+    report = sync.run_sync(TUESDAY)
+    stage = next(s for s in report.stages if s.name == "notion push")
+    assert stage.status == sync.SKIPPED
+    assert stage.detail == "not configured"
 
 
 # === ingest window ===

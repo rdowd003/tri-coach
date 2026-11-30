@@ -9,6 +9,7 @@ athlete:
   experience: advanced          # beginner | intermediate | advanced
   strongest_sport: run              # used as a tiebreaker in sport allocation
   weakest_sport: swim               # gets bias in base phase
+  timezone: America/Denver
 
 # === THRESHOLDS ===
 # All STALE on first run. Run testing week first, then update these.

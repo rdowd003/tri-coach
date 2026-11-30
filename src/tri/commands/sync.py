@@ -22,7 +22,8 @@ the plan untouched (see tri.notify).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -30,6 +31,7 @@ from sqlalchemy import text
 
 from tri.db import db_session
 from tri.logging_setup import get_logger
+from tri.notion import schema as sc
 from tri.planner import plan_store
 
 log = get_logger(__name__)
@@ -255,8 +257,197 @@ def stage_push(report: SyncReport, no_calendar: bool) -> None:
         _maybe_push_calendar(plan_id, load_athlete_config())
         report.add(StageResult("calendar push", OK, plan_id))
 
-    report.add(StageResult("notion push", STUB, "deferred to Phase 4 step 3"))
+    stage_notion_push(report)
     report.add(StageResult("garmin push", STUB, "deferred to Phase 4 step 4"))
+
+
+def _week_facts(plan_id: str, monday: date, stored: list, report: SyncReport):
+    """Assemble the Weeks row for one plan week from the plan and the derived metrics."""
+    from tri.commands.plan_week import (
+        a_race_date_from,
+        fetch_recent_volume_and_tsb,
+        load_athlete_config,
+    )
+    from tri.notion.weeks import WeekFacts
+    from tri.planner.periodizer import plan_week as periodize_week
+
+    config = load_athlete_config()
+    recent_volume, _ = fetch_recent_volume_and_tsb()
+    targets = periodize_week(
+        today=monday, a_race_date=a_race_date_from(config),
+        has_thresholds=all(
+            (config.get("thresholds", {}) or {}).get(k) is not None
+            for k in ("css_last_tested", "ftp_last_tested", "threshold_run_last_tested")
+        ),
+        volume_scale=config.get("volume_scale", 1.0),
+        recent_volume=recent_volume,
+    )
+
+    # Moved rows are superseded, so their TSS is not planned work any more. Rest rows have none.
+    planned_tss = sum(
+        s.target_tss or 0 for s in stored if not s.is_rest and s.status != "moved"
+    ) or None
+    completed_tss, ctl, atl, tsb = _week_metrics(plan_id)
+
+    summary_bits = [f"{targets.phase.title()} week {targets.week_in_phase}",
+                    f"{targets.total_hours}h target"]
+    if targets.return_mode.active:
+        summary_bits.append(targets.return_mode.short_label())
+    if targets.is_race_sim_week:
+        summary_bits.append("race-sim week")
+
+    # Replan stays the owner's while a proposal is pending; otherwise it reads None.
+    proposal = plan_store.load_awaiting_proposal(plan_id)
+    replan_state = None if proposal else sc.REPLAN_NONE
+
+    return WeekFacts(
+        plan_id=plan_id, week_of=monday, phase=targets.phase,
+        planned_tss=planned_tss, completed_tss=completed_tss,
+        ctl=ctl, atl=atl, tsb=tsb,
+        summary=" · ".join(summary_bits),
+        last_sync=_local_now(config),
+        sync_result=report.summary()[:1800],
+        replan_state=replan_state,
+    )
+
+
+def _local_now(athlete_config: dict):
+    """Now, as an aware datetime in the athlete's timezone.
+
+    Notion renders a date-only value as a bare day, which loses the time of the run and reads a
+    day off for anyone east of UTC. The athlete's zone comes from athlete.yaml, the same source
+    the calendar push uses.
+    """
+    from zoneinfo import ZoneInfo
+
+    from tri.calendar.push import _timezone
+
+    try:
+        tz = ZoneInfo(_timezone(athlete_config))
+    except Exception:  # unknown zone name — better a UTC timestamp than no timestamp
+        log.warning("Unknown timezone in athlete.yaml; stamping Last sync in UTC")
+        tz = timezone.utc
+    return datetime.now(tz)
+
+
+_WEEK_METRICS_SQL = text("""
+    SELECT
+        (SELECT SUM(t.tss)
+         FROM planning.planned_sessions p
+         JOIN derived.activity_tss t ON t.activity_id::text = p.actual_activity_id
+         WHERE p.plan_id = :plan_id) AS completed_tss,
+        (SELECT ctl FROM derived.fitness_balance
+         ORDER BY date DESC LIMIT 1) AS ctl,
+        (SELECT atl FROM derived.fitness_balance
+         ORDER BY date DESC LIMIT 1) AS atl,
+        (SELECT tsb FROM derived.fitness_balance
+         ORDER BY date DESC LIMIT 1) AS tsb
+""")
+
+
+def _week_metrics(plan_id: str) -> tuple:
+    """(completed_tss, ctl, atl, tsb) — actual TSS for matched activities, latest fitness."""
+    try:
+        with db_session() as sess:
+            row = sess.execute(_WEEK_METRICS_SQL, {"plan_id": plan_id}).one()
+        return tuple(float(v) if v is not None else None for v in row)
+    except Exception as e:
+        log.warning("Could not read week metrics (%s)", e)
+        return (None, None, None, None)
+
+
+_ACTUALS_SQL = text("""
+    SELECT p.id, a.activity_name, a.activity_type, a.duration_sec, a.distance_m, t.tss
+    FROM planning.planned_sessions p
+    JOIN raw.activities a ON a.activity_id::text = p.actual_activity_id
+    LEFT JOIN derived.activity_tss t ON t.activity_id = a.activity_id
+    WHERE p.plan_id = :plan_id AND p.actual_activity_id IS NOT NULL
+""")
+
+
+def _actual_lines(plan_id: str) -> dict:
+    """planned_sessions.id -> one line describing the activity that completed it."""
+    try:
+        with db_session() as sess:
+            rows = sess.execute(_ACTUALS_SQL, {"plan_id": plan_id}).mappings().all()
+    except Exception as e:
+        log.warning("Could not read matched activities (%s)", e)
+        return {}
+
+    out = {}
+    for r in rows:
+        bits = [r["activity_name"] or r["activity_type"]]
+        if r["duration_sec"]:
+            bits.append(f"{r['duration_sec'] / 60:.0f} min")
+        if r["distance_m"]:
+            bits.append(f"{r['distance_m'] / 1000:.2f} km")
+        if r["tss"] is not None:
+            bits.append(f"TSS {float(r['tss']):.0f}")
+        out[r["id"]] = " · ".join(str(b) for b in bits if b)
+    return out
+
+
+def stage_notion_push(report: SyncReport, client=None) -> None:
+    """Upsert this week's (and next week's) sessions and the week rows into Notion.
+
+    Skips cleanly when Notion isn't configured, the same shape as the calendar stage: a surface
+    that isn't set up shouldn't fail a sync.
+    """
+    from tri.settings import get_settings
+
+    settings = get_settings()
+    if not settings.notion_configured:
+        report.add(StageResult("notion push", SKIPPED, "not configured"))
+        return
+
+    from tri.commands.plan_week import load_athlete_config
+    from tri.library.loader import load_library
+    from tri.notion import sessions as notion_sessions
+    from tri.notion import weeks as notion_weeks
+    from tri.notion.client import NotionError, NotionNotConfigured, client_from_settings
+
+    try:
+        client = client or client_from_settings(settings)
+        sessions_ds = settings.notion_sessions_ds_id or client.data_source_id(
+            settings.notion_sessions_db_id
+        )
+        weeks_ds = settings.notion_weeks_ds_id or client.data_source_id(
+            settings.notion_weeks_db_id
+        )
+
+        project_root = Path(__file__).parent.parent.parent.parent
+        lookup = dict(load_library(project_root / "library"))
+        config = load_athlete_config()
+
+        monday = report.as_of - timedelta(days=report.as_of.weekday())
+        details = []
+        for week_monday in (monday, monday + timedelta(days=7)):
+            plan_id = plan_store.plan_id_for(week_monday)
+            stored = plan_store.load_plan(plan_id)
+            if not stored:
+                continue
+
+            pushed = notion_sessions.upsert_sessions(
+                client, sessions_ds, stored, lookup, config,
+                actuals=_actual_lines(plan_id),
+            )
+            plan_store.update_notion_sync(pushed.page_ids, pushed.snapshots)
+
+            week_row = plan_store.load_plan_week(plan_id)
+            page_id = notion_weeks.upsert_week(
+                client, weeks_ds, _week_facts(plan_id, week_monday, stored, report),
+                page_id=week_row.notion_page_id if week_row else None,
+            )
+            plan_store.upsert_plan_week(plan_id, notion_page_id=page_id)
+            details.append(f"{plan_id}: {pushed.created} created, {pushed.patched} updated")
+
+        report.add(StageResult(
+            "notion push", OK, "; ".join(details) or "no stored plan to push"
+        ))
+    except (NotionError, NotionNotConfigured) as e:
+        # A Notion failure must not cost the rest of the sync: the plan is already saved.
+        report.add(StageResult("notion push", FAILED, str(e)))
+        log.warning("Notion push failed (%s)", e)
 
 
 def stage_log_run(report: SyncReport) -> Optional[int]:

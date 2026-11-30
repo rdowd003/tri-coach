@@ -36,6 +36,21 @@ class Settings(BaseSettings):
     google_token_path: Path = Path("./config/google_token.json")
     google_calendars_path: Path = Path("./config/google_calendars.json")
 
+    # Notion (Phase 4 step 3). The token is an internal integration secret: it lives in .env,
+    # is never logged and never printed. The database ids are not secret but are per-workspace,
+    # so they're configured rather than hardcoded. The data source ids are optional — the client
+    # discovers them from the database ids — and setting them saves one API call per run.
+    notion_token: str = ""
+    notion_sessions_db_id: str = ""
+    notion_weeks_db_id: str = ""
+    notion_sessions_ds_id: str = ""
+    notion_weeks_ds_id: str = ""
+
+    @property
+    def notion_configured(self) -> bool:
+        """True when sync can talk to Notion. False makes the Notion stages skip, not fail."""
+        return bool(self.notion_token and self.notion_sessions_db_id and self.notion_weeks_db_id)
+
     @property
     def database_url(self) -> str:
         """SQLAlchemy connection string."""

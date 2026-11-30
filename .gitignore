@@ -1,5 +1,7 @@
 # Secrets
 .env
+.env.*
+!.env.example
 data/tokens/
 notebooks/
 dev/
@@ -37,6 +39,9 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Local agent settings (machine-specific)
+.claude/settings.local.json
 
 # Local data
 data/plans/

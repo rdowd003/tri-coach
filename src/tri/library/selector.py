@@ -173,7 +173,10 @@ def select_workout(
             return None
 
     if not candidates:
-        log.warning(
+        # DEBUG, not WARNING: callers retry at several duration tolerances and fall through to
+        # another sport, so a single failed attempt is normal control flow, not a problem. The
+        # scheduler logs one INFO line when a sport turns out to be unfillable for the week.
+        log.debug(
             "Selector: no workout for sport=%s focus=%s duration=%s phase=%s",
             criteria.sport, criteria.focus, criteria.duration_min, criteria.phase,
         )
