@@ -286,10 +286,10 @@ Sessions database still holds 10 rows — updated in place, nothing duplicated.
 
 ## Flagged
 
-**`athlete.yaml` has no `timezone` key**, so the timestamp used the `America/Chicago` default
-baked into `calendar/push.py`, giving `-06:00`. If you're on Mountain time, the Last sync stamp
-(and calendar event times, which use the same resolver) are an hour out. Adding
-`timezone: America/Denver` to `athlete.yaml` fixes both — that file is yours to edit.
+**`athlete.yaml` had no `timezone` key**, so the timestamp used the `America/Chicago` default
+baked into `calendar/push.py`, giving `-06:00` — an hour out for Mountain time, for the Last sync
+stamp and for calendar event times, which share the resolver. **Resolved:** the owner added
+`timezone: America/Denver`, and timestamps now read `-07:00`.
 
 ## Manual step for you
 
@@ -301,3 +301,100 @@ git rm --cached .claude/settings.local.json
 ```
 
 Not run, as asked.
+
+---
+
+# Part 3 — pull
+
+_551 tests pass (500 + 51 DB skips). Nothing committed, no live Notion writes from tests._
+
+## How an owner edit is told from our own echo
+
+This is the whole problem the pull solves, and `notion_pushed` is what makes it decidable.
+
+| Property | Written by sync? | How an edit is detected |
+| --- | --- | --- |
+| `Date` | Yes | Pulled value differs from the snapshot |
+| `Status` | Yes | Pulled value differs from the snapshot |
+| `RPE` | Never | Any value is the owner's; compared against `session_feedback` so it isn't re-reported |
+| `Feel` | Never | Same, mapped back to Garmin buckets (Strong → `good`) |
+| `Notes` | Never | Same; empty text and absent are treated alike |
+
+A row with **no snapshot** yields no Date or Status edit — without it, an edit can't be told from
+our own write, so the pull doesn't guess. A row sync **never pushed** is ignored entirely (not a
+slot in the plan); it's matched by `notion_page_id` first and by `Session ID` second, so a page
+that lost its link still resolves.
+
+## What lands where
+
+| Edit | Effect |
+| --- | --- |
+| `Status` | `planned_sessions.status` (+ `varied` for "Done (varied)"). `actual_activity_id` is **left alone** — marking a session Done by hand doesn't fabricate a matched activity, so TSS totals stay honest |
+| `RPE` / `Feel` / `Notes` | `planning.session_feedback`, upserted on `(session_id, source)` so a re-pull updates one row rather than piling up |
+| `Date` | **Reported, not applied.** Moving a session rearranges the week, which needs the replan proposal and your approval (part 4) |
+
+## The move problem, and how it's handled without a migration
+
+A changed Date creates a three-way bind: the plan hasn't moved, the owner's Notion row has, and
+the next push would write the plan's date back and silently undo the edit.
+
+The pull **acknowledges** the new date in the snapshot (`plan_store.acknowledge_notion_date`).
+Two things follow from that one write:
+
+- the same move isn't re-detected on every sync, and
+- `pull.has_pending_move()` becomes derivable — the snapshot's Date differs from `day_date` — so
+  `session_properties` **omits the Date property** while a move is pending, and `pushed_snapshot`
+  keeps the owner's date rather than claiming we wrote the plan's.
+
+No new column, and the state is self-describing. When part 4 applies the move, `day_date` catches
+up, the two agree again, and the push resumes writing Date.
+
+## Files
+
+| File | What |
+| --- | --- |
+| `src/tri/notion/pull.py` | **New.** `read_edits` (pure comparison), `fetch_pages`, `apply_edits`, `has_pending_move` |
+| `src/tri/planner/plan_store.py` | `update_status_from_owner`, `upsert_session_feedback`, `load_session_feedback`, `acknowledge_notion_date` |
+| `src/tri/notion/sessions.py` | Date omitted and snapshot preserved while a move is pending |
+| `src/tri/commands/sync.py` | `stage_notion_pull` replaces the stub; `_notion_context` and `_sync_window` shared with the push; `SyncReport.move_requests` carries moves to the replan stage, which now names them |
+| `tests/test_notion_pull.py` | **New.** 32 tests: snapshot comparison, every status option, feedback idempotency, the move/acknowledge/push-omits-Date chain, the sync stage |
+
+The query filters on `Week` rather than `last_edited_time`: 10–14 rows a week is free to compare,
+and a timestamp filter can miss an edit when clocks disagree. Deviation from the plan, noted here.
+
+## Flagged — a real conflict I did not silently resolve
+
+**Reconcile can overrule an owner's Status on a past session.** The pull runs at stage 2 and
+reconcile at stage 3. Reconcile only touches rows that are still `planned`, so:
+
+- Owner sets **Done** or **Skipped** on a past session → pull applies it → reconcile leaves it
+  alone (not `planned`). Correct.
+- Owner sets a past session **back to Planned** → pull applies it → reconcile re-evaluates it in
+  the same run and marks it skipped again unless an activity matches.
+
+The second case contradicts "Notion owns Status" for that one transition. Fixing it needs a
+marker saying a status came from an owner edit (a `source` column on `planned_sessions`, or
+reading `session_feedback`), which is more than part 3 was scoped for. Worth deciding in part 4.
+
+## Part 3 follow-up — the sync window, applied everywhere
+
+_557 tests pass (506 + 51 DB skips). Nothing committed._
+
+**The calendar push and the replan stage were still single-week.** Both computed the Monday of
+`as_of` and looked no further, while the Notion stages had moved to `_sync_window` (this week and
+next). On a Sunday that meant next week's plan — the one starting the next morning — reached
+Notion but not Google Calendar, and a session skipped or moved in it was invisible to the replan
+stage. Both now walk `_sync_window`, so all four stages agree on which weeks sync cares about.
+
+- `stage_push` pushes the calendar for each week in the window that has a stored plan, and
+  reports them together (`2026-W49, 2026-W50`). With no plan in either week it skips and names
+  both, rather than naming only the current one.
+- `stage_replan` aggregates skipped and moved sessions across both weeks and prefixes each move
+  request with its plan id.
+
+Six tests pin the window: both weeks pushed, next week pushed alone when this week has no plan,
+last week never pushed, next week's skipped session reported, both weeks reported together, and
+last week's skipped session ignored.
+
+The timezone note from the part 2 and part 3 sections is resolved — `athlete.yaml` now sets
+`America/Denver`, and `Last sync` stamps read `-07:00`.

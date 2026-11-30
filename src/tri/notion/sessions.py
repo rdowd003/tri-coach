@@ -59,9 +59,16 @@ def session_title(stored: StoredSession, workout=None) -> str:
 
 
 def session_properties(stored: StoredSession, workout=None, actual: Optional[str] = None) -> dict:
-    """The properties sync owns for one session row."""
+    """The properties sync owns for one session row.
+
+    Date is omitted while a move is pending: the owner changed it in Notion and the replan hasn't
+    been approved yet, so writing the plan's date back would undo the edit before anything acts
+    on it.
+    """
+    from tri.notion.pull import has_pending_move
+
     duration = workout.duration_min if workout is not None else None
-    return {
+    properties = {
         sc.SESSION_TITLE: sc.title(session_title(stored, workout)),
         sc.SESSION_DATE: sc.date_value(stored.day_date),
         sc.SESSION_SPORT: sc.select(sc.notion_sport(stored.sport)),
@@ -72,6 +79,9 @@ def session_properties(stored: StoredSession, workout=None, actual: Optional[str
         sc.SESSION_WEEK: sc.rich_text(stored.plan_id),
         sc.SESSION_ID: sc.rich_text(stored.short_id),
     }
+    if has_pending_move(stored):
+        properties.pop(sc.SESSION_DATE)
+    return properties
 
 
 def pushed_snapshot(stored: StoredSession) -> dict:
@@ -81,8 +91,15 @@ def pushed_snapshot(stored: StoredSession) -> dict:
     RPE, Feel and Notes are never written, so any value found there is the owner's by definition —
     recorded as None to say so explicitly.
     """
+    from tri.notion.pull import has_pending_move
+
+    snapshot = stored.notion_pushed or {}
+    # A pending move keeps the owner's date in the snapshot: the push didn't write Date, so
+    # claiming we did would make the next pull re-detect the same move.
+    pushed_date = (snapshot.get(sc.SESSION_DATE) if has_pending_move(stored)
+                   else stored.day_date.isoformat())
     return {
-        sc.SESSION_DATE: stored.day_date.isoformat(),
+        sc.SESSION_DATE: pushed_date,
         sc.SESSION_STATUS: sc.notion_status(stored.status, stored.varied),
         sc.SESSION_RPE: None,
         sc.SESSION_FEEL: None,

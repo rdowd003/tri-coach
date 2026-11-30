@@ -126,8 +126,15 @@ def test_stage_order(store, ingest, rebuilds, no_push):
 
 def test_remaining_stubs_say_which_step_owns_them(store, ingest, rebuilds, no_push):
     report = sync.run_sync(TUESDAY)
-    assert _statuses(report)["notion pull"] == sync.STUB     # part 3
     assert _statuses(report)["garmin push"] == sync.STUB     # step 4
+
+
+def test_notion_pull_skips_when_not_configured(store, ingest, rebuilds, no_push):
+    """Same shape as the push: an unconfigured surface skips rather than failing the sync."""
+    report = sync.run_sync(TUESDAY)
+    stage = next(s for s in report.stages if s.name == "notion pull")
+    assert stage.status == sync.SKIPPED
+    assert stage.detail == "not configured"
 
 
 def test_notion_push_skips_when_not_configured(store, ingest, rebuilds, no_push):
@@ -361,3 +368,72 @@ def test_fingerprint_sql_includes_wellness(db):
         VALUES (:d, 48, 82, '{}'::jsonb)
     """), {"d": day})
     assert fp() != before
+
+
+# === the push and replan window: this week and next ===
+
+NEXT_WEEK = plan_store.plan_id_for(date(2026, 12, 7))
+
+
+def test_calendar_push_covers_this_week_and_next(store, ingest, rebuilds, no_push):
+    """A Sunday sync must put next week on the calendar, not wait until Monday."""
+    store["plans"][THIS_WEEK] = [_session(THIS_WEEK, date(2026, 12, 2))]
+    store["plans"][NEXT_WEEK] = [_session(NEXT_WEEK, date(2026, 12, 9))]
+
+    report = sync.run_sync(TUESDAY)
+
+    assert no_push["calls"] == [THIS_WEEK, NEXT_WEEK]
+    assert _statuses(report)["calendar push"] == sync.OK
+
+
+def test_calendar_push_never_touches_last_week(store, ingest, rebuilds, no_push):
+    store["plans"][LAST_WEEK] = [_session(LAST_WEEK, date(2026, 11, 25))]
+    store["plans"][THIS_WEEK] = [_session(THIS_WEEK, date(2026, 12, 2))]
+
+    sync.run_sync(TUESDAY)
+
+    assert LAST_WEEK not in no_push["calls"]
+
+
+def test_calendar_push_pushes_next_week_alone_when_this_week_has_no_plan(
+    store, ingest, rebuilds, no_push
+):
+    store["plans"][NEXT_WEEK] = [_session(NEXT_WEEK, date(2026, 12, 9))]
+    report = sync.run_sync(TUESDAY)
+    assert no_push["calls"] == [NEXT_WEEK]
+    assert _statuses(report)["calendar push"] == sync.OK
+
+
+def test_replan_stage_sees_next_week(store, ingest, rebuilds, no_push):
+    """A session skipped in next week's plan has to show up, or a Sunday replan is blind."""
+    store["plans"][NEXT_WEEK] = [
+        _session(NEXT_WEEK, date(2026, 12, 9), status="skipped", row_id=9),
+    ]
+    report = sync.run_sync(TUESDAY)
+
+    replan = next(s for s in report.stages if s.name == "replan")
+    assert NEXT_WEEK in replan.detail
+    assert "1 session(s) skipped/moved" in replan.detail
+
+
+def test_replan_stage_reports_both_weeks(store, ingest, rebuilds, no_push):
+    store["plans"][THIS_WEEK] = [
+        _session(THIS_WEEK, date(2026, 12, 2), status="skipped", row_id=1),
+    ]
+    store["plans"][NEXT_WEEK] = [
+        _session(NEXT_WEEK, date(2026, 12, 9), status="moved", row_id=9),
+    ]
+    report = sync.run_sync(TUESDAY)
+
+    replan = next(s for s in report.stages if s.name == "replan")
+    assert THIS_WEEK in replan.detail and NEXT_WEEK in replan.detail
+
+
+def test_replan_stage_ignores_last_week(store, ingest, rebuilds, no_push):
+    store["plans"][LAST_WEEK] = [
+        _session(LAST_WEEK, date(2026, 11, 25), status="skipped", row_id=7),
+    ]
+    report = sync.run_sync(TUESDAY)
+
+    replan = next(s for s in report.stages if s.name == "replan")
+    assert replan.detail == "nothing skipped or moved"

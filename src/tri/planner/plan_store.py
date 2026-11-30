@@ -307,6 +307,86 @@ def upsert_plan_week(
         })
 
 
+def update_status_from_owner(
+    row_id: int, status: str, varied: bool = False, session: Optional[Session] = None
+) -> None:
+    """Set a session's status from an owner edit, leaving the matched activity alone.
+
+    Notion owns Status (settled decision), so an edit there wins over reconcile. What it must not
+    do is invent evidence: marking a session Done by hand does not attach an activity to it, so
+    `actual_activity_id` is untouched and TSS totals stay honest.
+    """
+    with _session_scope(session) as sess:
+        sess.execute(text("""
+            UPDATE planning.planned_sessions
+            SET status = :status, varied = :varied, updated_at = now()
+            WHERE id = :id
+        """), {"status": status, "varied": varied, "id": row_id})
+
+
+def upsert_session_feedback(
+    row_id: int, rpe=None, feel: Optional[str] = None, notes: Optional[str] = None,
+    source: str = "notion", session: Optional[Session] = None,
+) -> None:
+    """Store the owner's RPE / Feel / Notes for one session. One row per (session, source)."""
+    with _session_scope(session) as sess:
+        sess.execute(text("""
+            INSERT INTO planning.session_feedback (session_id, rpe, feel, notes, source)
+            VALUES (:id, :rpe, :feel, :notes, :source)
+            ON CONFLICT (session_id, source) DO UPDATE SET
+                rpe = EXCLUDED.rpe,
+                feel = EXCLUDED.feel,
+                notes = EXCLUDED.notes,
+                recorded_at = now()
+        """), {"id": row_id, "rpe": rpe, "feel": feel, "notes": notes, "source": source})
+
+
+def load_session_feedback(
+    plan_id: str, source: str = "notion", session: Optional[Session] = None
+) -> dict:
+    """planned_sessions.id -> {rpe, feel, notes} for one plan, so a re-pull can stay quiet."""
+    try:
+        with _session_scope(session) as sess:
+            rows = sess.execute(text("""
+                SELECT f.session_id, f.rpe, f.feel, f.notes
+                FROM planning.session_feedback f
+                JOIN planning.planned_sessions p ON p.id = f.session_id
+                WHERE p.plan_id = :plan_id AND f.source = :source
+            """), {"plan_id": plan_id, "source": source}).mappings().all()
+    except Exception as e:
+        log.warning("Could not read session feedback (%s)", e)
+        return {}
+    return {
+        r["session_id"]: {
+            "rpe": float(r["rpe"]) if r["rpe"] is not None else None,
+            "feel": r["feel"],
+            "notes": r["notes"],
+        }
+        for r in rows
+    }
+
+
+def acknowledge_notion_date(
+    row_id: int, snapshot: dict, new_date: date, session: Optional[Session] = None
+) -> None:
+    """Record the owner's new Date in the pushed snapshot without moving the session.
+
+    Two things fall out of this. The edit stops being re-detected on every sync, and the push
+    can tell a move is pending — snapshot Date differing from `day_date` — so it leaves the Date
+    property alone instead of reverting the owner's move before the replan is approved.
+    """
+    import json
+
+    updated = dict(snapshot or {})
+    updated["Date"] = new_date.isoformat()
+    with _session_scope(session) as sess:
+        sess.execute(text("""
+            UPDATE planning.planned_sessions
+            SET notion_pushed = CAST(:pushed AS JSONB), updated_at = now()
+            WHERE id = :id
+        """), {"pushed": json.dumps(updated), "id": row_id})
+
+
 def load_awaiting_proposal(plan_id: str, session: Optional[Session] = None) -> Optional[dict]:
     """The replan proposal awaiting approval for this week, or None.
 

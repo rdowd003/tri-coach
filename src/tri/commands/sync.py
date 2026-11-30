@@ -3,12 +3,12 @@
 Sync chains the existing commands and contacts Garmin only while it runs:
 
   1. Ingest the last 3 days of activities + daily wellness (no intraday HR).
-  2. Pull Notion rows edited since the last run.                        [stub — step 3]
+  2. Pull the owner's Notion edits (Date, Status, RPE, Feel, Notes) into Postgres.
   3. Reconcile plan status against activities (tag first, then date + sport).
   4. Rebuild metrics + analytics, only if step 1 actually brought in new data.
-  5. Replan the remaining days if something was skipped, missed or moved. [stub — step 3]
+  5. Replan the remaining days if something was skipped, missed or moved. [stub — part 4]
   6. Push the plan to Notion / Google Calendar / the Garmin calendar.
-     Calendar is live; Notion is step 3 and the watch push is step 4.
+     Calendar and Notion are live; the watch push is step 4.
   7. Write a row to planning.plan_runs.
 
 Sync does not plan a week. The Sunday job runs `tri sync` and then
@@ -62,6 +62,9 @@ class SyncReport:
     new_data: bool = False
     sessions_changed: int = 0
     failed_stage: Optional[str] = None
+    # (plan_id, SessionEdit) for every Date the owner changed. Handed to the replan stage, which
+    # proposes a rearrangement rather than applying one.
+    move_requests: list = field(default_factory=list)
 
     def add(self, result: StageResult) -> StageResult:
         self.stages.append(result)
@@ -169,8 +172,78 @@ def stage_ingest(report: SyncReport, days: int) -> bool:
     return report.new_data
 
 
-def stage_notion_pull(report: SyncReport) -> None:
-    report.add(StageResult("notion pull", STUB, "deferred to Phase 4 step 3"))
+def _notion_context(settings=None):
+    """(client, sessions_data_source, weeks_data_source) or None when Notion isn't set up."""
+    from tri.settings import get_settings
+
+    settings = settings or get_settings()
+    if not settings.notion_configured:
+        return None
+
+    from tri.notion.client import client_from_settings
+
+    client = client_from_settings(settings)
+    sessions_ds = settings.notion_sessions_ds_id or client.data_source_id(
+        settings.notion_sessions_db_id
+    )
+    weeks_ds = settings.notion_weeks_ds_id or client.data_source_id(
+        settings.notion_weeks_db_id
+    )
+    return client, sessions_ds, weeks_ds
+
+
+def _sync_window(as_of: date) -> list:
+    """The two Mondays Notion mirrors: this week and next. Past weeks are never touched."""
+    monday = as_of - timedelta(days=as_of.weekday())
+    return [monday, monday + timedelta(days=7)]
+
+
+def stage_notion_pull(report: SyncReport, client=None) -> None:
+    """Read the owner's Date / Status / RPE / Feel / Notes edits into Postgres.
+
+    Runs before reconcile so a session the owner already marked Skipped isn't re-derived from
+    activity data. Status edits are applied; a changed Date is recorded as a move request for the
+    replan stage, which needs approval before anything is rearranged.
+    """
+    from tri.notion.client import NotionError, NotionNotConfigured
+
+    try:
+        context = _notion_context()
+        if context is None:
+            report.add(StageResult("notion pull", SKIPPED, "not configured"))
+            return
+        pull_client, sessions_ds, _ = context
+        pull_client = client or pull_client
+
+        from tri.notion import pull as notion_pull
+
+        details = []
+        for monday in _sync_window(report.as_of):
+            plan_id = plan_store.plan_id_for(monday)
+            stored = plan_store.load_plan(plan_id)
+            if not stored:
+                continue
+
+            pages = notion_pull.fetch_pages(pull_client, sessions_ds, [plan_id])
+            edits, ignored = notion_pull.read_edits(
+                pages, stored, plan_store.load_session_feedback(plan_id)
+            )
+            result = notion_pull.apply_edits(edits, stored)
+            result.ignored_pages = ignored
+
+            report.move_requests.extend(
+                (plan_id, e) for e in result.edits if e.has_move
+            )
+            plan_store.upsert_plan_week(plan_id, last_pulled_at=datetime.now(timezone.utc))
+            if result.total or ignored:
+                suffix = f", {ignored} unknown row(s) ignored" if ignored else ""
+                details.append(f"{plan_id}: {result.detail()}{suffix}")
+
+        report.add(StageResult("notion pull", OK, "; ".join(details) or "no edits"))
+    except (NotionError, NotionNotConfigured) as e:
+        # Pulling is not worth failing a sync for: the plan in Postgres is still correct.
+        report.add(StageResult("notion pull", FAILED, str(e)))
+        log.warning("Notion pull failed (%s)", e)
 
 
 def stage_reconcile(report: SyncReport) -> int:
@@ -229,33 +302,64 @@ def stage_metrics(report: SyncReport) -> None:
 def stage_replan(report: SyncReport) -> None:
     """Report what a replan would be for, without applying one.
 
-    Replans wait for approval in Notion (settled decision), so applying one belongs to step 3.
+    Replans wait for approval in Notion (settled decision), so applying one belongs to part 4.
     Until then sync says what it sees and leaves the plan alone.
+
+    Both weeks in the sync window, not just this one: a Sunday run has next week's plan stored
+    and that's exactly the week a skip or a move needs rearranging.
     """
-    plan_id = plan_store.plan_id_for(report.as_of - timedelta(days=report.as_of.weekday()))
-    stored = plan_store.load_plan(plan_id)
-    disturbed = [s for s in stored if s.status in ("skipped", "moved")]
+    bits = []
+    for monday in _sync_window(report.as_of):
+        plan_id = plan_store.plan_id_for(monday)
+        stored = plan_store.load_plan(plan_id)
+        if not stored:
+            continue
+        disturbed = [s for s in stored if s.status in ("skipped", "moved")]
+        if disturbed:
+            bits.append(f"{len(disturbed)} session(s) skipped/moved in {plan_id}")
+
+    if report.move_requests:
+        moves = ", ".join(
+            f"{plan_id} {e.label} → {e.new_date}" for plan_id, e in report.move_requests
+        )
+        bits.append(f"move requested: {moves}")
+
     detail = (
-        f"{len(disturbed)} session(s) skipped/moved in {plan_id} — proposal deferred to step 3"
-        if disturbed else "nothing skipped or moved"
+        "; ".join(bits) + " — proposal deferred to part 4" if bits
+        else "nothing skipped or moved"
     )
     report.add(StageResult("replan", STUB, detail))
 
 
 def stage_push(report: SyncReport, no_calendar: bool) -> None:
-    """Push the current plan outward. Google Calendar is live; Notion and the watch are stubs."""
-    plan_id = plan_store.plan_id_for(report.as_of - timedelta(days=report.as_of.weekday()))
+    """Push the plan outward. Google Calendar and Notion are live; the watch is step 4.
 
+    Calendar covers the same this-week-and-next window as Notion: on a Sunday the interesting
+    week is the one starting tomorrow, and pushing only the current week left it off the calendar
+    until Monday.
+    """
     if no_calendar:
         report.add(StageResult("calendar push", SKIPPED, "--no-calendar"))
-    elif not plan_store.load_plan(plan_id):
-        report.add(StageResult("calendar push", SKIPPED, f"no stored plan for {plan_id}"))
     else:
         from tri.commands.plan_week import _maybe_push_calendar, load_athlete_config
 
-        # Already non-interactive and already swallows a missing/unconfigured calendar.
-        _maybe_push_calendar(plan_id, load_athlete_config())
-        report.add(StageResult("calendar push", OK, plan_id))
+        config = load_athlete_config()
+        pushed = []
+        for monday in _sync_window(report.as_of):
+            plan_id = plan_store.plan_id_for(monday)
+            if not plan_store.load_plan(plan_id):
+                continue
+            # Already non-interactive and already swallows a missing/unconfigured calendar.
+            _maybe_push_calendar(plan_id, config)
+            pushed.append(plan_id)
+
+        if pushed:
+            report.add(StageResult("calendar push", OK, ", ".join(pushed)))
+        else:
+            report.add(StageResult(
+                "calendar push", SKIPPED,
+                f"no stored plan for {' or '.join(plan_store.plan_id_for(m) for m in _sync_window(report.as_of))}",
+            ))
 
     stage_notion_push(report)
     report.add(StageResult("garmin push", STUB, "deferred to Phase 4 step 4"))
@@ -404,24 +508,19 @@ def stage_notion_push(report: SyncReport, client=None) -> None:
     from tri.library.loader import load_library
     from tri.notion import sessions as notion_sessions
     from tri.notion import weeks as notion_weeks
-    from tri.notion.client import NotionError, NotionNotConfigured, client_from_settings
+    from tri.notion.client import NotionError, NotionNotConfigured
 
     try:
-        client = client or client_from_settings(settings)
-        sessions_ds = settings.notion_sessions_ds_id or client.data_source_id(
-            settings.notion_sessions_db_id
-        )
-        weeks_ds = settings.notion_weeks_ds_id or client.data_source_id(
-            settings.notion_weeks_db_id
-        )
+        context = _notion_context(settings)
+        push_client, sessions_ds, weeks_ds = context
+        client = client or push_client
 
         project_root = Path(__file__).parent.parent.parent.parent
         lookup = dict(load_library(project_root / "library"))
         config = load_athlete_config()
 
-        monday = report.as_of - timedelta(days=report.as_of.weekday())
         details = []
-        for week_monday in (monday, monday + timedelta(days=7)):
+        for week_monday in _sync_window(report.as_of):
             plan_id = plan_store.plan_id_for(week_monday)
             stored = plan_store.load_plan(plan_id)
             if not stored:
