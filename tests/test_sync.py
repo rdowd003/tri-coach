@@ -211,15 +211,17 @@ def test_reconcile_reports_nothing_to_settle(store, ingest, rebuilds, no_push):
 
 # === replan stage is detection only ===
 
-def test_replan_is_reported_not_applied(store, ingest, rebuilds, no_push):
+def test_replan_reports_candidates_without_a_notion_surface(store, ingest, rebuilds, no_push):
+    """No Notion means no way to approve a proposal, so the stage says what it sees and stops."""
     store["plans"][THIS_WEEK] = [
         _session(THIS_WEEK, date(2026, 11, 30), status="skipped", row_id=1),
         _session(THIS_WEEK, date(2026, 12, 2), status="planned", row_id=2),
     ]
     report = sync.run_sync(TUESDAY)
     replan = next(s for s in report.stages if s.name == "replan")
-    assert replan.status == sync.STUB
-    assert "1 session(s) skipped/moved" in replan.detail
+    assert replan.status == sync.SKIPPED
+    assert f"1 skipped in {THIS_WEEK}" in replan.detail
+    assert "no Notion surface" in replan.detail
 
 
 # === push ===
@@ -412,8 +414,7 @@ def test_replan_stage_sees_next_week(store, ingest, rebuilds, no_push):
     report = sync.run_sync(TUESDAY)
 
     replan = next(s for s in report.stages if s.name == "replan")
-    assert NEXT_WEEK in replan.detail
-    assert "1 session(s) skipped/moved" in replan.detail
+    assert f"1 skipped in {NEXT_WEEK}" in replan.detail
 
 
 def test_replan_stage_reports_both_weeks(store, ingest, rebuilds, no_push):
@@ -421,12 +422,23 @@ def test_replan_stage_reports_both_weeks(store, ingest, rebuilds, no_push):
         _session(THIS_WEEK, date(2026, 12, 2), status="skipped", row_id=1),
     ]
     store["plans"][NEXT_WEEK] = [
-        _session(NEXT_WEEK, date(2026, 12, 9), status="moved", row_id=9),
+        _session(NEXT_WEEK, date(2026, 12, 9), status="skipped", row_id=9),
     ]
     report = sync.run_sync(TUESDAY)
 
     replan = next(s for s in report.stages if s.name == "replan")
     assert THIS_WEEK in replan.detail and NEXT_WEEK in replan.detail
+
+
+def test_a_moved_row_is_not_a_replan_trigger(store, ingest, rebuilds, no_push):
+    """A moved row is the record of a replan that already happened, not a reason for another."""
+    store["plans"][THIS_WEEK] = [
+        _session(THIS_WEEK, date(2026, 12, 2), status="moved", row_id=1),
+    ]
+    report = sync.run_sync(TUESDAY)
+
+    replan = next(s for s in report.stages if s.name == "replan")
+    assert replan.detail == "nothing skipped or moved"
 
 
 def test_replan_stage_ignores_last_week(store, ingest, rebuilds, no_push):

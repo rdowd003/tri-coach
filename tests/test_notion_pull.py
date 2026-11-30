@@ -9,6 +9,7 @@ Notion calls go through a fake transport; the DB-backed tests use the `db` fixtu
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import date, timedelta
 
 import pytest
@@ -367,7 +368,7 @@ def test_pull_stage_reports_edits(monkeypatch):
                         lambda *a, **kw: [_page(status="Skipped", rpe=7)])
     applied = []
     monkeypatch.setattr(np, "apply_edits",
-                        lambda edits, stored_sessions, session=None: applied.append(edits)
+                        lambda edits, stored_sessions, **kw: applied.append(edits)
                         or np.PullResult(statuses_applied=1, feedback_saved=1, edits=edits))
 
     report = sync.SyncReport(as_of=WED)
@@ -401,7 +402,7 @@ def test_pull_stage_hands_moves_to_the_replan_stage(monkeypatch):
     monkeypatch.setattr(sync.plan_store, "upsert_plan_week", lambda *a, **kw: None)
     monkeypatch.setattr(np, "fetch_pages", lambda *a, **kw: [_page(date_=SAT)])
     monkeypatch.setattr(np, "apply_edits",
-                        lambda edits, stored_sessions, session=None:
+                        lambda edits, stored_sessions, **kw:
                         np.PullResult(moves_requested=1, edits=edits))
 
     report = sync.SyncReport(as_of=WED)
@@ -435,3 +436,78 @@ def test_pull_stage_survives_a_notion_outage(monkeypatch):
 
     assert report.stages[-1].status == sync.FAILED
     assert "502" in report.stages[-1].detail
+
+
+# === option A: a past session can't go back to Planned ===
+
+def test_planned_on_a_past_session_is_refused(db, seeded):
+    """Reconcile would re-skip it on the same run, so the pull says no instead of being overruled."""
+    page = _page(page_id="page_seeded", date_=seeded.day_date, status="Planned",
+                 short_id=seeded.short_id)
+    pushed = dict(seeded.notion_pushed or {})
+    pushed[sc.SESSION_STATUS] = sc.STATUS_SKIPPED      # we last pushed Skipped
+    plan_store.update_status_from_owner(seeded.id, "skipped", session=db)
+    stored = dataclasses.replace(seeded, status="skipped", notion_pushed=pushed)
+
+    edits, _ = np.read_edits([page], [stored])
+    assert edits and edits[0].new_status == "planned"
+
+    result = np.apply_edits(edits, [stored], session=db,
+                            today=seeded.day_date + timedelta(days=1))
+
+    assert result.statuses_applied == 0
+    assert len(result.refused) == 1
+    assert "can't return to Planned" in result.refused[0]
+    assert "Done" in result.refused[0] and "Skipped" in result.refused[0]
+    assert plan_store.load_plan(PLAN_2099, session=db)[0].status == "skipped"
+
+
+def test_done_and_skipped_still_apply_to_a_past_session(db, seeded):
+    for option, expected in (("Done", "completed"), ("Skipped", "skipped")):
+        page = _page(page_id="page_seeded", date_=seeded.day_date, status=option,
+                     short_id=seeded.short_id)
+        current = plan_store.load_plan(PLAN_2099, session=db)[0]
+        edits, _ = np.read_edits([page], [current])
+        result = np.apply_edits(edits, [current], session=db,
+                                today=seeded.day_date + timedelta(days=1))
+        assert result.refused == []
+        assert plan_store.load_plan(PLAN_2099, session=db)[0].status == expected
+
+
+def test_planned_on_a_future_session_is_applied(db, seeded):
+    """Reconcile never touches future rows, so there's no conflict to refuse."""
+    pushed = dict(seeded.notion_pushed or {})
+    pushed[sc.SESSION_STATUS] = sc.STATUS_SKIPPED
+    stored = dataclasses.replace(seeded, status="skipped", notion_pushed=pushed)
+    plan_store.update_status_from_owner(stored.id, "skipped", session=db)
+
+    page = _page(page_id="page_seeded", date_=seeded.day_date, status="Planned",
+                 short_id=seeded.short_id)
+    edits, _ = np.read_edits([page], [stored])
+    result = np.apply_edits(edits, [stored], session=db,
+                            today=seeded.day_date - timedelta(days=1))
+
+    assert result.refused == []
+    assert result.statuses_applied == 1
+    assert plan_store.load_plan(PLAN_2099, session=db)[0].status == "planned"
+
+
+def test_a_refusal_does_not_block_the_feedback_on_the_same_row(db, seeded):
+    pushed = dict(seeded.notion_pushed or {})
+    pushed[sc.SESSION_STATUS] = sc.STATUS_SKIPPED
+    stored = dataclasses.replace(seeded, status="skipped", notion_pushed=pushed)
+
+    page = _page(page_id="page_seeded", date_=seeded.day_date, status="Planned", rpe=6,
+                 short_id=seeded.short_id)
+    edits, _ = np.read_edits([page], [stored])
+    result = np.apply_edits(edits, [stored], session=db,
+                            today=seeded.day_date + timedelta(days=1))
+
+    assert len(result.refused) == 1
+    assert result.feedback_saved == 1
+    assert plan_store.load_session_feedback(PLAN_2099, session=db)[seeded.id]["rpe"] == 6.0
+
+
+def test_refusals_are_reported_in_the_stage_detail():
+    result = np.PullResult(refused=["wednesday run: a past session can't return to Planned"])
+    assert "1 refused" in result.detail()

@@ -20,6 +20,7 @@ A row sync never pushed has no snapshot and is ignored: it isn't a slot in the p
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from datetime import date
 from typing import Optional
@@ -69,19 +70,25 @@ class PullResult:
     moves_requested: int = 0
     edits: list = None
     ignored_pages: int = 0
+    refused: list = None          # owner edits the pull declined, with the reason
 
     def __post_init__(self):
         if self.edits is None:
             self.edits = []
+        if self.refused is None:
+            self.refused = []
 
     @property
     def total(self) -> int:
-        return self.statuses_applied + self.feedback_saved + self.moves_requested
+        return (self.statuses_applied + self.feedback_saved + self.moves_requested
+                + len(self.refused))
 
     def detail(self) -> str:
         if not self.total:
             return "no edits"
         bits = []
+        if self.refused:
+            bits.append(f"{len(self.refused)} refused ({self.refused[0]})")
         if self.statuses_applied:
             bits.append(f"{self.statuses_applied} status")
         if self.feedback_saved:
@@ -191,14 +198,34 @@ def fetch_pages(client: NotionClient, data_source_id: str, plan_ids: list[str]) 
 
 
 def apply_edits(edits: list[SessionEdit], stored_sessions: list[StoredSession],
-                session=None) -> PullResult:
-    """Write the edits to Postgres. Status lands now; a move is only recorded."""
+                session=None, today: Optional[date] = None) -> PullResult:
+    """Write the edits to Postgres. Status lands now; a move is only recorded.
+
+    One transition is refused: a **past** session set back to `Planned`. Reconcile runs after
+    this and governs past days from activity evidence, so it would mark the row skipped again on
+    the same run — the owner's edit would appear to be ignored. Refusing it says so instead, and
+    the intent is expressible either way: `Done` if the session happened, `Skipped` if it didn't.
+    """
     from tri.planner import plan_store
 
     result = PullResult(edits=list(edits))
     snapshots = {s.id: (s.notion_pushed or {}) for s in stored_sessions}
+    dates = {s.id: s.day_date for s in stored_sessions}
+    today = today or date.today()
 
     for edit in edits:
+        if (edit.new_status == "planned"
+                and dates.get(edit.session_id) is not None
+                and dates[edit.session_id] < today):
+            result.refused.append(
+                f"{edit.label}: a past session can't return to Planned — "
+                f"set Done if you did it, Skipped if you didn't"
+            )
+            log.info("Notion: refused Planned on past session %s", edit.label)
+            edit = dataclasses.replace(edit, new_status=None, new_varied=False)
+            if edit.is_empty:
+                continue
+
         if edit.has_status_change:
             plan_store.update_status_from_owner(
                 edit.session_id, edit.new_status, edit.new_varied, session=session

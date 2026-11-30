@@ -445,20 +445,48 @@ def test_week_row_is_recreated_when_the_page_was_deleted():
                           page_id="page_trashed") == "page_recreated_1"
 
 
-def test_a_real_error_still_raises():
-    """Only 'gone' is recovered; a validation error about a property is a bug to surface."""
-    class BadRequest(Recorder):
+class BadRequest(Recorder):
+    """Every page write fails with a real validation error, not a 'gone' page."""
+
+    def __call__(self, method, url, body, headers):
+        self.calls.append({"method": method, "url": url, "body": body})
+        if url.endswith("/query"):
+            return 200, {"results": [], "has_more": False}
+        return 400, {"code": "validation_error", "message": "Sport is not a property"}
+
+
+def test_a_real_error_is_recorded_not_raised():
+    """One bad row must not strand the rest of the week; the push is idempotent, so a later run
+    picks it up. The failure is recorded, logged, and makes the stage report FAILED."""
+    result = ns.upsert_sessions(_client(BadRequest()), SESSIONS_DS,
+                                [_stored(notion_page_id="page_abc")],
+                                {"bike_z2_60": _workout()}, ATHLETE)
+    assert result.total == 0
+    assert len(result.failed) == 1
+    label, reason = result.failed[0]
+    assert label == "tuesday bike"
+    assert "Sport is not a property" in reason
+    assert "1 failed" in result.detail()
+
+
+def test_one_bad_row_does_not_strand_the_others():
+    class FailsOnce(Recorder):
         def __call__(self, method, url, body, headers):
             self.calls.append({"method": method, "url": url, "body": body})
             if url.endswith("/query"):
                 return 200, {"results": [], "has_more": False}
-            return 400, {"code": "validation_error", "message": "Sport is not a property"}
+            if "page_bad" in url:
+                return 400, {"code": "validation_error", "message": "nope"}
+            return 200, {"id": "page_ok"}
 
-    from tri.notion.client import NotionError
-    with pytest.raises(NotionError):
-        ns.upsert_sessions(_client(BadRequest()), SESSIONS_DS,
-                           [_stored(notion_page_id="page_abc")],
-                           {"bike_z2_60": _workout()}, ATHLETE)
+    sessions = [_stored(id=1, notion_page_id="page_bad"),
+                _stored(id=2, notion_page_id="page_good", day="thursday")]
+    result = ns.upsert_sessions(_client(FailsOnce()), SESSIONS_DS, sessions,
+                                {"bike_z2_60": _workout()}, ATHLETE)
+
+    assert result.patched == 1
+    assert len(result.failed) == 1
+    assert 2 in result.page_ids and 1 not in result.page_ids
 
 
 def test_is_page_gone_classification():

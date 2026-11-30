@@ -211,13 +211,16 @@ def retire_stale_sessions(plan_id: str, plan, today: date | None = None, session
     from tri.planner.scheduler import session_key_for
 
     today = today or date.today()
-    current_keys = {session_key_for(plan_id, s) for s in plan.sessions}
+    # Keyed on the slot too: session_key is plan_id-day-sport, so a session moving between am
+    # and pm shares a key with the row it vacated. Keyed on the name alone, that vacated row
+    # survives holding the Notion page, and the push then links one page to two rows.
+    current_keys = {(session_key_for(plan_id, s), s.time_of_day) for s in plan.sessions}
     stored = plan_store.load_plan(plan_id, session=session)
 
     stale = [
         row.id for row in stored
         if row.session_key
-        and row.session_key not in current_keys
+        and (row.session_key, row.time_of_day) not in current_keys
         and row.status == "planned"
         and row.actual_activity_id is None
         and row.day_date >= today
@@ -444,6 +447,9 @@ def _run_plan(
             )
             plan_store.save_plan(plan, created_by_run=run_id)
             typer.echo(f"  ✓ Saved plan {plan_id} to DB (run #{run_id})")
+            plan_store.revive_planned(
+                plan_id, [(s.day_date, s.time_of_day, s.sport) for s in plan.sessions]
+            )
             retired = retire_stale_sessions(plan_id, plan)
             if retired:
                 typer.echo(f"  ✓ Retired {retired} session(s) no longer in the plan")

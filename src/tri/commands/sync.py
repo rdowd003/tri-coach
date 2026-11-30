@@ -6,7 +6,7 @@ Sync chains the existing commands and contacts Garmin only while it runs:
   2. Pull the owner's Notion edits (Date, Status, RPE, Feel, Notes) into Postgres.
   3. Reconcile plan status against activities (tag first, then date + sport).
   4. Rebuild metrics + analytics, only if step 1 actually brought in new data.
-  5. Replan the remaining days if something was skipped, missed or moved. [stub — part 4]
+  5. Propose a replan for anything skipped or moved; apply it once approved in Notion.
   6. Push the plan to Notion / Google Calendar / the Garmin calendar.
      Calendar and Notion are live; the watch push is step 4.
   7. Write a row to planning.plan_runs.
@@ -228,7 +228,7 @@ def stage_notion_pull(report: SyncReport, client=None) -> None:
             edits, ignored = notion_pull.read_edits(
                 pages, stored, plan_store.load_session_feedback(plan_id)
             )
-            result = notion_pull.apply_edits(edits, stored)
+            result = notion_pull.apply_edits(edits, stored, today=report.as_of)
             result.ignored_pages = ignored
 
             report.move_requests.extend(
@@ -238,6 +238,8 @@ def stage_notion_pull(report: SyncReport, client=None) -> None:
             if result.total or ignored:
                 suffix = f", {ignored} unknown row(s) ignored" if ignored else ""
                 details.append(f"{plan_id}: {result.detail()}{suffix}")
+            for refusal in result.refused:
+                log.info("Notion pull refused an edit: %s", refusal)
 
         report.add(StageResult("notion pull", OK, "; ".join(details) or "no edits"))
     except (NotionError, NotionNotConfigured) as e:
@@ -299,36 +301,287 @@ def stage_metrics(report: SyncReport) -> None:
     report.add(StageResult("analytics", OK, f"{len(tables)} tables, {sum(tables.values())} rows"))
 
 
-def stage_replan(report: SyncReport) -> None:
-    """Report what a replan would be for, without applying one.
+def stage_replan(report: SyncReport, client=None) -> None:
+    """Resolve the pending proposal, then propose for anything new. Never both for one week.
 
-    Replans wait for approval in Notion (settled decision), so applying one belongs to part 4.
-    Until then sync says what it sees and leaves the plan alone.
+    The plan in Postgres only changes when `Approve replan` is ticked. A proposal the owner
+    discarded is not rebuilt from the same triggers, and a proposal is not raised at all when the
+    rearrangement would change nothing.
 
-    Both weeks in the sync window, not just this one: a Sunday run has next week's plan stored
-    and that's exactly the week a skip or a move needs rearranging.
+    Without Notion configured there's no approval surface, so the stage falls back to reporting
+    what it sees.
     """
+    from tri.notion.client import NotionError, NotionNotConfigured
+
+    try:
+        context = _notion_context()
+        if context is None:
+            _report_replan_candidates(report)
+            return
+        replan_client, sessions_ds, weeks_ds = context
+        replan_client = client or replan_client
+
+        details = []
+        for monday in _sync_window(report.as_of):
+            plan_id = plan_store.plan_id_for(monday)
+            stored = plan_store.load_plan(plan_id)
+            if not stored:
+                continue
+            outcome = _replan_week(report, replan_client, weeks_ds, plan_id, monday, stored)
+            if outcome:
+                details.append(f"{plan_id}: {outcome}")
+
+        report.add(StageResult("replan", OK, "; ".join(details) or "nothing to propose"))
+    except (NotionError, NotionNotConfigured) as e:
+        report.add(StageResult("replan", FAILED, str(e)))
+        log.warning("Replan stage failed (%s)", e)
+
+
+def _report_replan_candidates(report: SyncReport) -> None:
+    """No Notion surface: say what would be proposed, change nothing."""
     bits = []
     for monday in _sync_window(report.as_of):
         plan_id = plan_store.plan_id_for(monday)
         stored = plan_store.load_plan(plan_id)
-        if not stored:
-            continue
-        disturbed = [s for s in stored if s.status in ("skipped", "moved")]
-        if disturbed:
-            bits.append(f"{len(disturbed)} session(s) skipped/moved in {plan_id}")
-
+        skipped = [s for s in stored if s.status == "skipped"]
+        if skipped:
+            bits.append(f"{len(skipped)} skipped in {plan_id}")
     if report.move_requests:
-        moves = ", ".join(
-            f"{plan_id} {e.label} → {e.new_date}" for plan_id, e in report.move_requests
-        )
-        bits.append(f"move requested: {moves}")
+        bits.append(f"{len(report.move_requests)} move request(s)")
+    detail = ("; ".join(bits) + " — no Notion surface to approve a proposal" if bits
+              else "nothing skipped or moved")
+    report.add(StageResult("replan", SKIPPED, detail))
 
-    detail = (
-        "; ".join(bits) + " — proposal deferred to part 4" if bits
-        else "nothing skipped or moved"
+
+def _replan_week(report: SyncReport, client, weeks_ds: str, plan_id: str, monday: date,
+                 stored: list) -> Optional[str]:
+    """One week's proposal lifecycle. Returns a line for the stage detail, or None."""
+    from tri.notion import proposals as pr
+    from tri.notion import sessions as notion_sessions
+    from tri.notion import weeks as notion_weeks
+    from tri.notion import schema as nsc
+
+    flags = notion_weeks.read_flags(client, weeks_ds, plan_id)
+    plan_store.upsert_plan_week(plan_id, approve_replan_last_seen=flags.approve_replan)
+
+    awaiting_row = plan_store.load_awaiting_proposal(plan_id)
+
+    # --- resolve what's pending before considering anything new ---
+    if awaiting_row:
+        proposal = pr.Proposal.from_row(awaiting_row)
+        reason = _discard_reason(proposal, stored, report.as_of, flags)
+
+        if reason:
+            _discard(client, flags, proposal, awaiting_row["id"], stored, reason)
+            return f"proposal discarded ({reason})"
+
+        if flags.approve_replan:
+            return _apply(client, flags, proposal, awaiting_row["id"], monday, plan_id)
+
+        return "proposal awaiting approval (unchanged)"
+
+    if flags.approve_replan and flags.page_id:
+        # Nothing to approve; leave the box clean so the next proposal isn't auto-applied.
+        notion_weeks.set_replan_state(client, flags.page_id, flags.replan_state,
+                                      clear_approval=True)
+        plan_store.upsert_plan_week(plan_id, approve_replan_last_seen=False)
+
+    # --- consider a new proposal ---
+    moves = _move_requests(report, plan_id, stored)
+    skipped_keys = [s.session_key for s in stored if s.status == "skipped"]
+    if not skipped_keys and not moves:
+        return None
+
+    # A requested day that has already gone can't be planned into.
+    past_moves = [(row, d) for row, d in moves if d < report.as_of]
+    if past_moves:
+        _revert_moves(client, past_moves, stored)
+        moves = [(row, d) for row, d in moves if d >= report.as_of]
+        if not skipped_keys and not moves:
+            return "move request reverted (the requested day is already past)"
+
+    signature = pr.trigger_signature(skipped_keys, [(s.session_key, d) for s, d in moves])
+    last = plan_store.load_last_proposal(plan_id)
+    suppressed = _suppression_reason(last, signature, stored)
+    if suppressed:
+        # A request that produces no proposal must not leave the owner's date hanging in Notion
+        # with nothing acting on it (2026-W49 step 1 after the recovery).
+        if moves:
+            _revert_moves(client, moves, stored)
+            return f"move request reverted ({suppressed})"
+        return suppressed
+
+    from tri.commands.plan_week import (
+        fetch_recent_volume_and_tsb,
+        load_athlete_config,
     )
-    report.add(StageResult("replan", STUB, detail))
+    from tri.library.loader import load_library
+
+    project_root = Path(__file__).parent.parent.parent.parent
+    library = dict(load_library(project_root / "library"))
+    recent_volume, _ = fetch_recent_volume_and_tsb()
+
+    proposal = pr.build(
+        plan_id=plan_id, monday=monday, as_of=max(report.as_of, monday),
+        stored=stored, moves=moves, library=library,
+        athlete_config=load_athlete_config(), recent_volume=recent_volume,
+    )
+    if proposal.is_empty:
+        if moves:
+            _revert_moves(client, moves, stored)
+            return "move request reverted (the rearrangement changes nothing)"
+        return "nothing to change"
+
+    proposal_id = plan_store.save_proposal(plan_id, proposal.as_of, proposal.to_json(),
+                                           proposal.summary)
+    notion_sessions.write_proposed_change(client, proposal.texts)
+    if flags.page_id:
+        notion_weeks.set_replan_state(client, flags.page_id, nsc.REPLAN_AWAITING)
+    log.info("Proposal %s stored for %s: %s", proposal_id, plan_id, proposal.summary)
+    return f"proposal awaiting approval: {proposal.summary}"
+
+
+def _move_requests(report: SyncReport, plan_id: str, stored: list) -> list:
+    """Every move this week is carrying: from this run's pull, plus any already acknowledged.
+
+    A pull acknowledges a date change so it isn't re-detected every sync, which means a later run
+    sees no edit at all. The request is still durable state — the snapshot's Date differs from
+    `day_date` — so it's read back from the plan here. Without this, a move whose first proposal
+    was suppressed sat in Notion forever with nothing acting on it.
+    """
+    from tri.notion.pull import has_pending_move
+
+    by_id = {}
+    for pid, edit in report.move_requests:
+        if pid != plan_id:
+            continue
+        row = next((s for s in stored if s.id == edit.session_id), None)
+        if row is not None and edit.new_date is not None:
+            by_id[row.id] = (row, edit.new_date)
+
+    for row in stored:
+        if row.id in by_id or not row.notion_page_id or not has_pending_move(row):
+            continue
+        requested = (row.notion_pushed or {}).get(sc.SESSION_DATE)
+        if requested:
+            by_id[row.id] = (row, date.fromisoformat(requested))
+
+    return list(by_id.values())
+
+
+def _suppression_reason(last: Optional[dict], signature: str, stored: list) -> Optional[str]:
+    """Why these triggers shouldn't raise a proposal, or None.
+
+    A *discarded* proposal suppresses the same triggers outright — the owner said no. An
+    *applied* one suppresses them only while the plan still matches what it produced: once the
+    plan moves (a later replan, a hand correction), the same request deserves a fresh answer.
+    A proposal applied before `applied_baseline` existed can't be compared, so it doesn't
+    suppress.
+    """
+    from tri.notion import proposals as pr
+
+    if not last or pr.Proposal.from_row(last).signature != signature:
+        return None
+
+    if last["status"] == pr.STATUS_DISCARDED:
+        return "discarded proposal not rebuilt (same triggers)"
+
+    applied_baseline = pr.Proposal.from_row(last).applied_baseline
+    if applied_baseline and applied_baseline == pr.baseline_hash(stored):
+        return "already applied for these triggers; plan unchanged since"
+    return None
+
+
+def _revert_moves(client, moves: list, stored: list) -> None:
+    """Put the plan's date back on rows whose move produced no proposal, and say nothing is
+    pending any more. Leaving the owner's date in place with no proposal behind it is the one
+    outcome a move request must never have."""
+    from tri.notion import sessions as notion_sessions
+
+    for row, _requested in moves:
+        if not row.notion_page_id:
+            continue
+        notion_sessions.reset_date(client, row.notion_page_id, row.day_date)
+        plan_store.acknowledge_notion_date(row.id, row.notion_pushed or {}, row.day_date)
+        log.info("Reverted the Notion date on %s %s to %s",
+                 row.day, row.sport, row.day_date)
+
+
+def _discard_reason(proposal, stored: list, today: date, flags) -> Optional[str]:
+    """Why this proposal can't stand, or None.
+
+    Age alone is not a reason: a proposal computed yesterday that only touches today onwards
+    still applies.
+    """
+    from tri.notion import proposals as pr
+    from tri.notion import schema as nsc
+
+    if flags.replan_state == nsc.REPLAN_DISCARDED:
+        return "discarded by owner"
+    if proposal.baseline and proposal.baseline != pr.baseline_hash(stored):
+        return "the plan changed underneath"
+    if proposal.touches_past_day(today):
+        return "it would change a day already past"
+    return None
+
+
+def _discard(client, flags, proposal, proposal_id: int, stored: list, reason: str) -> None:
+    """Resolve a proposal as discarded and undo everything it showed the owner."""
+    from tri.notion import proposals as pr
+    from tri.notion import sessions as notion_sessions
+    from tri.notion import weeks as notion_weeks
+    from tri.notion import schema as nsc
+
+    notion_sessions.clear_proposed_change(client, proposal.texts.keys())
+    _reset_moves(client, proposal, stored)
+    plan_store.resolve_proposal(proposal_id, pr.STATUS_DISCARDED, summary=f"discarded: {reason}")
+    if flags.page_id:
+        notion_weeks.set_replan_state(client, flags.page_id, nsc.REPLAN_DISCARDED,
+                                      clear_approval=True)
+
+
+def _reset_moves(client, proposal, stored: list) -> None:
+    """Put the plan's date back on rows whose move isn't happening, and clear the pending state."""
+    from tri.notion import sessions as notion_sessions
+
+    by_page = {s.notion_page_id: s for s in stored if s.notion_page_id}
+    for page_id, plan_date_iso in (proposal.move_resets or {}).items():
+        plan_date = date.fromisoformat(plan_date_iso)
+        notion_sessions.reset_date(client, page_id, plan_date)
+        row = by_page.get(page_id)
+        if row is not None:
+            plan_store.acknowledge_notion_date(row.id, row.notion_pushed or {}, plan_date)
+
+
+def _apply(client, flags, proposal, proposal_id: int, monday: date, plan_id: str) -> str:
+    """Apply an approved proposal, then tidy Notion."""
+    from tri.commands.plan_week import fetch_recent_volume_and_tsb, load_athlete_config
+    from tri.library.loader import load_library
+    from tri.notion import proposals as pr
+    from tri.notion import sessions as notion_sessions
+    from tri.notion import weeks as notion_weeks
+    from tri.notion import schema as nsc
+
+    project_root = Path(__file__).parent.parent.parent.parent
+    library = dict(load_library(project_root / "library"))
+    recent_volume, _ = fetch_recent_volume_and_tsb()
+
+    result = pr.apply(
+        proposal, monday, library, load_athlete_config(), recent_volume,
+        output_dir=project_root / "data" / "plans",
+    )
+    plan_store.resolve_proposal(
+        proposal_id, pr.STATUS_APPLIED, summary=f"applied: {proposal.summary}",
+        proposal_patch={"applied_baseline": result.get("applied_baseline", "")},
+    )
+
+    notion_sessions.clear_proposed_change(client, proposal.texts.keys())
+    if flags.page_id:
+        notion_weeks.set_replan_state(client, flags.page_id, nsc.REPLAN_APPLIED,
+                                      clear_approval=True)
+    plan_store.upsert_plan_week(plan_id, approve_replan_last_seen=False)
+    log.info("Proposal %s applied for %s", proposal_id, plan_id)
+    return f"applied: {proposal.summary}"
 
 
 def stage_push(report: SyncReport, no_calendar: bool) -> None:
@@ -532,16 +785,30 @@ def stage_notion_push(report: SyncReport, client=None) -> None:
             )
             plan_store.update_notion_sync(pushed.page_ids, pushed.snapshots)
 
+            # Tidy up after an apply or a re-plan: a Moved page nothing points to is a leftover,
+            # and it can share a Session ID with a live row.
+            referenced = {r.notion_page_id for r in plan_store.load_plan(plan_id)
+                          if r.notion_page_id}
+            orphans = notion_sessions.archive_orphan_moved(
+                client, sessions_ds, plan_id, referenced
+            )
+
             week_row = plan_store.load_plan_week(plan_id)
             page_id = notion_weeks.upsert_week(
                 client, weeks_ds, _week_facts(plan_id, week_monday, stored, report),
                 page_id=week_row.notion_page_id if week_row else None,
             )
             plan_store.upsert_plan_week(plan_id, notion_page_id=page_id)
-            details.append(f"{plan_id}: {pushed.created} created, {pushed.patched} updated")
+            detail = pushed.detail()
+            if orphans:
+                detail += f", {len(orphans)} orphan(s) archived"
+            details.append(f"{plan_id}: {detail}")
 
+        # A row that failed is reported as a stage failure even though the rest went through:
+        # resilience must not read as success.
+        status = FAILED if any("failed" in d for d in details) else OK
         report.add(StageResult(
-            "notion push", OK, "; ".join(details) or "no stored plan to push"
+            "notion push", status, "; ".join(details) or "no stored plan to push"
         ))
     except (NotionError, NotionNotConfigured) as e:
         # A Notion failure must not cost the rest of the sync: the plan is already saved.

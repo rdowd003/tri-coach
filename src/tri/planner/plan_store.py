@@ -68,6 +68,19 @@ class StoredSession:
     notion_pushed: Optional[dict] = None
 
 
+def _is_missing_table(error: Exception) -> bool:
+    """True only for "relation does not exist" — the pre-migration case worth degrading for.
+
+    Anything else (a typo, an untyped parameter, a constraint violation) is a bug and must not be
+    reported as "no rows": that cost an afternoon once already.
+    """
+    try:
+        from psycopg import errors as pg_errors
+    except ImportError:  # pragma: no cover
+        return False
+    return isinstance(getattr(error, "orig", None), pg_errors.UndefinedTable)
+
+
 @contextmanager
 def _session_scope(session: Optional[Session]) -> Iterator[Session]:
     """Yield the passed-in session (caller owns commit/rollback) or open a managed one."""
@@ -243,6 +256,14 @@ def update_notion_sync(
     snapshots = snapshots or {}
     with _session_scope(session) as sess:
         for row_id, page_id in page_ids.items():
+            # Release the page from any other row first. One Notion page maps to one session
+            # (unique index), and a stale link — a relocation whose carry was missed — would
+            # otherwise raise UniqueViolation mid-push and leave Notion half-updated.
+            sess.execute(text("""
+                UPDATE planning.planned_sessions
+                SET notion_page_id = NULL, notion_pushed = NULL, updated_at = now()
+                WHERE notion_page_id = :page_id AND id <> :id
+            """), {"page_id": page_id, "id": row_id})
             sess.execute(text("""
                 UPDATE planning.planned_sessions
                 SET notion_page_id = :page_id,
@@ -354,7 +375,9 @@ def load_session_feedback(
                 WHERE p.plan_id = :plan_id AND f.source = :source
             """), {"plan_id": plan_id, "source": source}).mappings().all()
     except Exception as e:
-        log.warning("Could not read session feedback (%s)", e)
+        if not _is_missing_table(e):
+            raise
+        log.warning("planning.session_feedback is missing — run migration 008 (%s)", e)
         return {}
     return {
         r["session_id"]: {
@@ -387,6 +410,157 @@ def acknowledge_notion_date(
         """), {"pushed": json.dumps(updated), "id": row_id})
 
 
+def save_proposal(
+    plan_id: str, as_of: date, proposal: dict, summary: Optional[str] = None,
+    session: Optional[Session] = None,
+) -> int:
+    """Store a replan awaiting approval; returns its id.
+
+    `planned_sessions` is not touched — that's the point of a proposal. The partial unique index
+    allows one awaiting row per week, so callers resolve the previous one first.
+    """
+    import json
+
+    with _session_scope(session) as sess:
+        row = sess.execute(text("""
+            INSERT INTO planning.replan_proposals (plan_id, as_of, proposal, summary)
+            VALUES (:plan_id, :as_of, CAST(:proposal AS JSONB), :summary)
+            RETURNING id
+        """), {
+            "plan_id": plan_id, "as_of": as_of,
+            "proposal": json.dumps(proposal), "summary": summary,
+        }).scalar_one()
+    return int(row)
+
+
+def resolve_proposal(
+    proposal_id: int, status: str, summary: Optional[str] = None,
+    proposal_patch: Optional[dict] = None, session: Optional[Session] = None,
+) -> None:
+    """Mark a proposal applied or discarded. Frees the week for a new one.
+
+    `proposal_patch` is merged into the stored JSON — the apply uses it to record the baseline of
+    the plan it produced.
+    """
+    import json
+
+    with _session_scope(session) as sess:
+        sess.execute(text("""
+            UPDATE planning.replan_proposals
+            SET status = :status,
+                summary = COALESCE(:summary, summary),
+                proposal = CASE WHEN CAST(:patch AS JSONB) IS NULL THEN proposal
+                                ELSE proposal || CAST(:patch AS JSONB) END,
+                resolved_at = now()
+            WHERE id = :id
+        """), {"status": status, "summary": summary, "id": proposal_id,
+               "patch": json.dumps(proposal_patch) if proposal_patch else None})
+
+
+def load_last_proposal(
+    plan_id: str, status: Optional[str] = None, session: Optional[Session] = None
+) -> Optional[dict]:
+    """The most recent proposal for a week, optionally filtered by status.
+
+    Used to honour a discard: a proposal the owner rejected must not be rebuilt from the same
+    triggers, so the last discarded row's trigger signature is compared before proposing again.
+    """
+    try:
+        with _session_scope(session) as sess:
+            row = sess.execute(text("""
+                SELECT id, plan_id, as_of, proposal, summary, status, created_at, resolved_at
+                FROM planning.replan_proposals
+                WHERE plan_id = :plan_id AND (CAST(:status AS TEXT) IS NULL OR status = :status)
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            """), {"plan_id": plan_id, "status": status}).mappings().first()
+        return dict(row) if row else None
+    except Exception as e:
+        if not _is_missing_table(e):
+            raise
+        log.warning("planning.replan_proposals is missing — run migration 008 (%s)", e)
+        return None
+
+
+def carry_notion_link(
+    from_row_id: int, to_row_id: int, session: Optional[Session] = None
+) -> Optional[str]:
+    """Move a session's Notion page and feedback onto the row that replaces it.
+
+    When an approved replan moves a session, the same page has to follow it: the owner's notes
+    and RPE belong to that session, and a new page plus a leftover "Moved" row would read as two
+    sessions. The old row keeps its history in Postgres but stops being mirrored — its page id is
+    cleared, so the push ignores it.
+
+    Returns the page id that was carried, or None when there was nothing to carry.
+    """
+    import json
+
+    with _session_scope(session) as sess:
+        row = sess.execute(text("""
+            SELECT notion_page_id, notion_pushed FROM planning.planned_sessions WHERE id = :id
+        """), {"id": from_row_id}).mappings().first()
+        if not row or not row["notion_page_id"]:
+            return None
+        page_id, pushed = row["notion_page_id"], row["notion_pushed"]
+
+        # The unique index allows one row per page, so release it before claiming it.
+        sess.execute(text("""
+            UPDATE planning.planned_sessions
+            SET notion_page_id = NULL, notion_pushed = NULL, updated_at = now()
+            WHERE id = :id
+        """), {"id": from_row_id})
+        sess.execute(text("""
+            UPDATE planning.planned_sessions
+            SET notion_page_id = :page_id, notion_pushed = CAST(:pushed AS JSONB),
+                notion_synced_at = now(), updated_at = now()
+            WHERE id = :id
+        """), {"page_id": page_id,
+                 "pushed": json.dumps(pushed) if pushed is not None else None,
+                 "id": to_row_id})
+
+        # Feedback follows the session too. Clear any on the destination first: the unique
+        # (session_id, source) key would otherwise reject the move.
+        sess.execute(text("""
+            DELETE FROM planning.session_feedback
+            WHERE session_id = :to_id AND source IN (
+                SELECT source FROM planning.session_feedback WHERE session_id = :from_id
+            )
+        """), {"to_id": to_row_id, "from_id": from_row_id})
+        sess.execute(text("""
+            UPDATE planning.session_feedback SET session_id = :to_id WHERE session_id = :from_id
+        """), {"to_id": to_row_id, "from_id": from_row_id})
+
+    return page_id
+
+
+def revive_planned(plan_id: str, slots, session: Optional[Session] = None) -> int:
+    """Bring a retired slot back to 'planned' when the new plan contains it again.
+
+    `save_plan`'s UPSERT deliberately preserves `status`, so a slot retired by an earlier replan
+    stays 'moved' even when a session is planned straight back into it — it would read as Moved
+    in Notion and drop out of Planned TSS. Only rows with no matched activity are revived, so a
+    completed session is never rewritten, and a row whose slot is absent from the new plan keeps
+    its 'moved' status because it genuinely is superseded.
+
+    `slots` is an iterable of (day_date, time_of_day, sport). Returns the number revived.
+    """
+    revived = 0
+    with _session_scope(session) as sess:
+        for day_date, time_of_day, sport in slots:
+            result = sess.execute(text("""
+                UPDATE planning.planned_sessions
+                SET status = 'planned', varied = FALSE, updated_at = now()
+                WHERE plan_id = :plan_id AND day_date = :day_date
+                  AND time_of_day = :time_of_day AND sport = :sport
+                  AND status = 'moved' AND actual_activity_id IS NULL
+            """), {"plan_id": plan_id, "day_date": day_date,
+                   "time_of_day": time_of_day, "sport": sport})
+            revived += result.rowcount or 0
+    if revived:
+        log.info("Revived %d retired slot(s) in %s", revived, plan_id)
+    return revived
+
+
 def load_awaiting_proposal(plan_id: str, session: Optional[Session] = None) -> Optional[dict]:
     """The replan proposal awaiting approval for this week, or None.
 
@@ -403,8 +577,9 @@ def load_awaiting_proposal(plan_id: str, session: Optional[Session] = None) -> O
             """), {"plan_id": plan_id}).mappings().first()
         return dict(row) if row else None
     except Exception as e:
-        # Pre-migration-008 database: treat as no proposal rather than failing the push.
-        log.warning("Could not read replan proposals (%s)", e)
+        if not _is_missing_table(e):
+            raise
+        log.warning("planning.replan_proposals is missing — run migration 008 (%s)", e)
         return None
 
 

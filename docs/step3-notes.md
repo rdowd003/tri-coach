@@ -398,3 +398,222 @@ last week's skipped session ignored.
 
 The timezone note from the part 2 and part 3 sections is resolved — `athlete.yaml` now sets
 `America/Denver`, and `Last sync` stamps read `-07:00`.
+
+---
+
+# Part 4 — replan as a proposal
+
+_610 tests pass (529 + 81 DB skips). Nothing committed, no live Notion writes from tests._
+
+## The lifecycle
+
+`stage_replan` resolves what's pending **before** considering anything new, so one week never
+gets two proposals in a run.
+
+| Observed | Action |
+| --- | --- |
+| `Approve replan` ticked, baseline matches | Apply: `save_plan`, carry pages, retire stale rows, re-render markdown; `Replan` → Applied, checkbox cleared, every `Proposed change` emptied |
+| `Replan` set to `Discarded` | Discard, clear texts, reset moved dates |
+| Baseline no longer matches | Discard — "the plan changed underneath" |
+| A changed day is now past | Discard — "it would change a day already past" |
+| Awaiting, nothing else | Leave it; no text rewritten |
+| Tick with nothing awaiting | Clear the box so the next proposal isn't auto-applied |
+
+Only then does it look for new triggers: a `skipped` session or a pulled Date change. A `moved`
+row is not a trigger — it's the record of a replan that already happened.
+
+## The six amendments, as built
+
+1. **A discarded proposal is not rebuilt.** The trigger signature (skipped session keys plus
+   requested moves, order-independent) is stored on the proposal. Before proposing, the last
+   resolved proposal's signature is compared. **Extended beyond the amendment:** the same check
+   applies to an *applied* proposal. A skipped session stays skipped after a replan, so without
+   it every later sync proposed the same rearrangement again — caught by
+   `test_applying_twice_is_a_no_op`.
+2. **A discarded or unhonoured move resets the Notion Date.** `move_resets` maps page id → the
+   plan's date; on discard the page is patched back and `acknowledge_notion_date` clears the
+   pending-move state, so the push resumes owning Date. A move the rearrangement didn't honour
+   is reset the same way.
+3. **An approved move carries its page.** `plan_store.carry_notion_link` moves
+   `notion_page_id`, the snapshot and the `session_feedback` rows onto the replacing row, then
+   clears the old row's page id so the push ignores it. No new page, no leftover Moved row, and
+   the owner's RPE and notes stay attached. Feedback already on the destination is replaced
+   (the `(session_id, source)` unique key would otherwise reject the move).
+4. **Staleness is about changed days, not age.** `changed_dates` holds only the days a proposal
+   would alter — moved from and to, dropped, swapped, added, reset. The first implementation
+   checked every session in the stored arrangement, which made a Tuesday sync discard a proposal
+   that merely rearranged the weekend. Pinned by
+   `test_untouched_past_sessions_in_the_arrangement_do_not_make_it_stale`.
+5. **No proposal when the diff is empty** — `Proposal.is_empty`, reported as "nothing to change".
+6. Phone script below.
+
+## Option A — the refused transition
+
+A **past** session set back to `Planned` is refused, not applied:
+`wednesday run: a past session can't return to Planned — set Done if you did it, Skipped if you
+didn't`. Reconcile runs after the pull and governs past days from activity evidence, so applying
+it would be silently undone in the same run. `Done` and `Skipped` still apply to past sessions,
+a *future* session can return to `Planned` normally, and a refusal doesn't block the RPE or notes
+on the same row.
+
+## Files
+
+| File | Change |
+| --- | --- |
+| `src/tri/notion/proposals.py` | **New.** Signatures, staleness, wording, build, apply |
+| `src/tri/planner/plan_store.py` | `save_proposal`, `resolve_proposal`, `load_last_proposal`, `carry_notion_link` |
+| `src/tri/notion/sessions.py` | `write_proposed_change`, `clear_proposed_change`, `reset_date` |
+| `src/tri/commands/sync.py` | `stage_replan` is live; falls back to reporting when Notion isn't configured |
+| `src/tri/notion/pull.py` | Option A, with the refusals carried on `PullResult` |
+| `tests/test_notion_proposals.py` | **New.** 30 tests — signatures, staleness, wording, the store, page carrying |
+| `tests/test_notion_replan_stage.py` | **New.** 18 tests — the whole lifecycle against a real transaction |
+| `tests/test_notion_pull.py` | 5 tests for option A |
+
+## Two bugs the tests caught
+
+Both were design errors, not typos, and both came from running the stage rather than reading it:
+
+- **Staleness over-triggered** (amendment 4, above).
+- **`load_last_proposal` returned None for a SQL error.** `(:status IS NULL OR status = :status)`
+  can't infer a type for an untyped NULL in Postgres, and a broad `except Exception` reported the
+  failure as "no proposal" — so a discarded proposal would have been silently rebuilt. The query
+  now casts, and `plan_store`'s degradation is narrowed to `UndefinedTable` only: a missing table
+  (pre-migration) still degrades, everything else raises.
+
+## Phone test script
+
+Each step is one edit, then `tri sync --skip-ingest` (no Garmin contact).
+
+**1. A move that fits.** Open `Wed · Run · Easy Z2 — 30 min`, set `Date` to **Sat Dec 5**.
+
+```
+✓ notion pull — 2026-W49: 1 move request(s)
+✓ replan — 2026-W49: proposal awaiting approval: 1 moved
+```
+
+In Notion: `Proposed change` on the run reads `Move to Sat 12/05`, any displaced row carries its
+own text, the week's `Replan` is `Awaiting approval`, and the run still shows **Sat Dec 5** (the
+push leaves a pending move alone) while the plan still has it on Wednesday.
+
+**2. Nothing drifts.** Change nothing; sync.
+
+```
+✓ replan — 2026-W49: proposal awaiting approval (unchanged)
+```
+
+**3. Approve.** Tick `Approve replan` on the W49 week row; sync.
+
+```
+✓ replan — 2026-W49: applied: 1 moved
+✓ calendar push — 2026-W49
+```
+
+`Replan` is `Applied`, the checkbox is clear, texts are empty, and the run row — **the same
+page**, with any notes you'd typed — now sits on Saturday. No `Moved` row appears for it.
+
+**4. A move onto a strength day.** Set `Wed · Run` `Date` to **Thu Dec 3** (Thursday holds
+`Strength · Lower Body`); sync.
+
+```
+✓ notion pull — 2026-W49: 1 move request(s)
+✓ replan — 2026-W49: proposal awaiting approval: 1 moved
+```
+
+`Proposed change` reads `Move to Thu 12/03` — or `Move to Thu 12/03 — drops Strength · Lower
+Body` if the run can't take Thursday's PM slot. The pinned session prefers `pm` precisely so the
+strength class survives.
+
+**5. Discard.** With a proposal awaiting, set the week's `Replan` to **Discarded**; sync.
+
+```
+✓ replan — 2026-W49: proposal discarded (discarded by owner)
+```
+
+Texts cleared, the plan untouched, and the moved row's `Date` back to the plan's date. Sync
+again: `discarded proposal not rebuilt (same triggers)` — it does not come back until something
+actually changes.
+
+**6. The refused transition.** Set a **past** session's `Status` back to **Planned**; sync.
+
+```
+✓ notion pull — 2026-W49: 1 refused (wednesday run: a past session can't return to Planned …)
+```
+
+The row keeps its status; the line tells you to use Done or Skipped.
+
+## Flagged
+
+- **Pinning onto a strength day** uses the `pm` slot so the class survives. If both slots are
+  taken, `build_week`'s `_drop_unplaceable` still discards the strength session, and the proposed
+  text says so. That quirk predates part 4 and affects `tri replan` too.
+- **Added sessions carry no `Proposed change`** — they have no page until the proposal is applied.
+  They're named in the stage detail and the week's `Sync result` instead.
+
+---
+
+# Part 4 — post-incident fixes
+
+_641 tests pass (545 + 96 DB skips). Nothing committed. Full diagnosis in
+`notes/plans_temp/step-3-part-4-recovery.md`._
+
+The 2026-W49 crash (`UniqueViolation` on `idx_planned_sessions_notion_page`) and the dead end
+that followed it produced eight fixes. The root cause of both was one thing: **the system had two
+different notions of "the same session"**. `planned_sessions` is unique on
+`(plan_id, day_date, time_of_day, sport)`, but `session_key`, `short_id`, the replan diff and
+`retire_stale_sessions` all ignored the slot. A session moving `wed pm` → `wed am` therefore
+became a second row sharing its key and its `Session ID`, and every key-based mechanism saw one
+session where the database had two.
+
+## The fixes
+
+| | Fix |
+| --- | --- |
+| 1 | **The proposal diff is keyed on `(day, time_of_day, sport)`** (`proposals.diff_slots`), so a slot change is a relocation with a carry rather than an invisible edit |
+| 2 | **Superseded rows are excluded from the comparison.** An already-`moved` row sat in `old_map` as if live, which turned a move into a workout swap, suppressed the carry and stranded the page — the actual root cause of the crash |
+| 3 | **`retire_stale_sessions` keys on `(session_key, time_of_day)`**, so a vacated slot is retired instead of lingering with the page |
+| 4 | **Claiming a page releases it from any other row first**, so a stale link converges instead of raising mid-push |
+| 5 | **`revive_planned`** brings a retired slot back to `planned` when the new plan contains it, guarded by `actual_activity_id IS NULL` so a completed session is never rewritten |
+| 6 | **A move request locks every other live session** to its day, slot and workout. `build_week` was re-selecting the week, and `selector._score` has a random tiebreak, so unrelated sessions changed workout for no reason |
+| 7 | **A `moved` row with no page never looks one up.** By `short_id` it would find its live sibling's page and steal it — fix 4 would otherwise have created a new way to lose a page |
+| 8 | **A per-row push failure is recorded and the run continues**, and the stage reports `FAILED` so resilience can't read as success |
+
+## And two from the dead end that followed
+
+After the recovery, a repeated move request produced `nothing to propose` with the date left
+changed in Notion:
+
+| | Fix |
+| --- | --- |
+| 9 | **An applied proposal suppresses a rebuild only while the plan still matches what it produced.** `Proposal.applied_baseline` records the plan's hash at apply time; if the plan has moved since — or the baseline is missing, as on proposals applied before the field existed — the same triggers propose again |
+| 10 | **A move request can never end with the date left changed.** The request is durable state (the snapshot's Date differs from `day_date`), so it's read back from the plan rather than from the run's pull, and every path that ends without a proposal reverts the Notion date, clears the pending state and says why: `move request reverted (…)` |
+
+## Housekeeping added after the retry succeeded
+
+**Leftover `Moved` pages are archived.** After a push, any `Moved` page for that week which no
+`planned_sessions` row points to is moved to Notion's trash. A superseded row that still owns its
+page is kept — that's history the owner can see — but a page whose row was deleted, or whose page
+was carried to the session's new row, is a leftover. They accumulate, and because `Session ID`
+ignores the slot and the day, a leftover can share an id with a live row:
+`find_page_by_session_id` returns the first match, so the push could re-adopt the stale page.
+Only `Moved` pages are touched; an unreferenced `Planned` page might be the owner's own.
+
+## Tests
+
+37 across `tests/test_notion_slot_moves.py` (22) and `tests/test_notion_replan_stage.py` (+15),
+one per fix. The ones worth knowing about:
+
+- a superseded row is not treated as a live slot — the root-cause test;
+- after a contested claim, exactly one row holds the page, asserted in SQL;
+- a page-less `moved` row makes **no API call at all**;
+- the same triggers propose again once the plan moves, and a proposal applied without a baseline
+  doesn't suppress;
+- a pending move is picked up without a fresh pull;
+- a move request never ends as "nothing to propose";
+- an orphan sharing a `Session ID` with a live row is trashed while the live page is untouched.
+
+## Verified against the real workspace
+
+W49 recovered to the pre-test plan — all 8 pages matching title, date, status, duration and TSS;
+calendar `1 created, 6 updated, 3 deleted`; 0 pages held by two rows. The retried phone step then
+ran clean end to end: proposal built, approved, applied, and **the same page moved to Saturday**
+with its history intact.
