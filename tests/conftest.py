@@ -72,6 +72,20 @@ def no_network(monkeypatch):
     monkeypatch.setattr(Settings, "notion_configured", property(lambda self: False))
 
 
+@pytest.fixture(autouse=True)
+def plans_dir_in_tmp(tmp_path, monkeypatch):
+    """Keep plan markdown out of the real data/plans.
+
+    Learned the hard way: the replan-stage tests apply a proposal, and `sync._apply` rendered the
+    2099-W02 week into the owner's data/plans folder.
+    """
+    import tri.commands.sync as sync
+
+    target = tmp_path / "plans"
+    monkeypatch.setattr(sync, "PLANS_DIR", target)
+    return target
+
+
 @pytest.fixture
 def db():
     try:

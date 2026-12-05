@@ -327,3 +327,20 @@ def test_the_destination_s_own_page_is_displaced_not_silently_lost(db, two_rows)
     rows = {r.id: r for r in plan_store.load_plan(PLAN_ID, session=db)}
     assert rows[dest.id].notion_page_id == "page_run"
     assert rows[source.id].notion_page_id is None
+
+
+# === summary line (Weeks "Sync result") ===
+
+def test_summary_names_the_added_sessions():
+    counts = {"moved": 1, "dropped": 0, "swapped": 0, "added": 2}
+    additions = ["Sat am run · Recovery jog 25", "Sun swim · Easy 1500"]
+    assert pr.summarize(counts, additions) == (
+        "1 moved, added: Sat am run · Recovery jog 25 / Sun swim · Easy 1500"
+    )
+
+
+def test_summary_without_additions_keeps_the_counts():
+    assert pr.summarize({"moved": 1, "dropped": 2, "swapped": 0, "added": 0}, []) == (
+        "1 moved, 2 dropped"
+    )
+    assert pr.summarize({"moved": 0, "dropped": 0, "swapped": 0, "added": 0}, []) == "no change"

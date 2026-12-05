@@ -26,10 +26,10 @@ Senior data engineer. No over-explanation.
 - Markdown plans, Jupyter for analytics
 
 ## Common commands
-- `tri sync` — the normal refresh: ingest last 3 days, reconcile the plan, rebuild only if new data, push the calendar, log the run. Never prompts
+- `tri sync` — the normal refresh: ingest since the last successful ingest (3–30 days), reconcile the plan, rebuild only if new data, push the calendar, log the run. Never prompts
 - `tri sync --skip-ingest` — same without contacting Garmin
 - `tri plan-next-week` — generate next week's plan (sync does not plan; the Sunday job runs sync then this)
-- `tri ingest all && tri metrics rebuild && tri analytics rebuild` — full rebuild over a longer window, when sync's 3-day window isn't enough
+- `tri ingest all && tri metrics rebuild && tri analytics rebuild` — full rebuild over a longer window, when sync's 30-day cap isn't enough
 - `tri today` — print today's session
 - `tri match` — tag view only; it doesn't know about tagless matching, so `tri sync` is the accurate completion check
 

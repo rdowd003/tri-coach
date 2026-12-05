@@ -60,7 +60,9 @@ def ingest(monkeypatch):
     """Fake Garmin ingest + fingerprint. `calls` records what ran; `changed` toggles new data."""
     from tri.ingest import activities, weight, wellness
 
-    state = {"calls": [], "changed": False, "raise": None}
+    # "last" is the last successful ingest plan_store reports; the day before TUESDAY gives the
+    # 3-day minimum window, which most tests assume.
+    state = {"calls": [], "changed": False, "raise": None, "last": TUESDAY - timedelta(days=1)}
 
     def _fake(name, result):
         def inner(start, end, *a, **kw):
@@ -80,6 +82,7 @@ def ingest(monkeypatch):
         return next(fingerprints) if state["changed"] else "same"
 
     monkeypatch.setattr(sync, "data_fingerprint", fingerprint)
+    monkeypatch.setattr(sync.plan_store, "last_successful_ingest", lambda session=None: state["last"])
     return state
 
 
@@ -148,13 +151,44 @@ def test_notion_push_skips_when_not_configured(store, ingest, rebuilds, no_push)
 
 # === ingest window ===
 
-def test_ingest_window_is_three_days(store, ingest, rebuilds, no_push):
+def test_ingest_window_is_at_least_three_days(store, ingest, rebuilds, no_push):
     sync.run_sync(TUESDAY)
     assert ingest["calls"] == [
         ("activities", TUESDAY - timedelta(days=3), TUESDAY),
         ("wellness", TUESDAY - timedelta(days=3), TUESDAY),
         ("weight", TUESDAY - timedelta(days=3), TUESDAY),
     ]
+
+
+def test_ingest_window_reaches_back_to_the_last_ingest(store, ingest, rebuilds, no_push):
+    """A week without syncing: the window starts on the last ingest's day, so no day is lost."""
+    ingest["last"] = TUESDAY - timedelta(days=9)
+    report = sync.run_sync(TUESDAY)
+    assert {start for _, start, _ in ingest["calls"]} == {TUESDAY - timedelta(days=9)}
+    assert f"since {(TUESDAY - timedelta(days=9)).isoformat()}" in report.stages[0].detail
+
+
+def test_ingest_window_is_capped_at_thirty_days(store, ingest, rebuilds, no_push):
+    ingest["last"] = TUESDAY - timedelta(days=90)
+    sync.run_sync(TUESDAY)
+    assert {start for _, start, _ in ingest["calls"]} == {TUESDAY - timedelta(days=30)}
+
+
+def test_no_ingest_on_record_takes_the_full_thirty_days(store, ingest, rebuilds, no_push):
+    ingest["last"] = None
+    sync.run_sync(TUESDAY)
+    assert {start for _, start, _ in ingest["calls"]} == {TUESDAY - timedelta(days=30)}
+
+
+def test_explicit_days_overrides_the_window(store, ingest, rebuilds, no_push):
+    ingest["last"] = TUESDAY - timedelta(days=20)
+    sync.run_sync(TUESDAY, days=5)
+    assert {start for _, start, _ in ingest["calls"]} == {TUESDAY - timedelta(days=5)}
+
+
+@pytest.mark.parametrize("gap, expected", [(0, 3), (1, 3), (3, 3), (4, 4), (30, 30), (31, 30)])
+def test_ingest_window_days_clamps(gap, expected):
+    assert sync.ingest_window_days(TUESDAY, TUESDAY - timedelta(days=gap)) == expected
 
 
 def test_skip_ingest_contacts_nothing(store, ingest, rebuilds, no_push):
@@ -449,3 +483,23 @@ def test_replan_stage_ignores_last_week(store, ingest, rebuilds, no_push):
 
     replan = next(s for s in report.stages if s.name == "replan")
     assert replan.detail == "nothing skipped or moved"
+
+
+# === last successful ingest (DB-backed) ===
+
+def _log_sync(db, as_of, ingest_status):
+    import json
+    db.execute(text("""
+        INSERT INTO planning.plan_runs (command, plan_id, as_of, params)
+        VALUES ('sync', '2099-W10', :as_of, CAST(:params AS JSONB))
+    """), {"as_of": as_of,
+           "params": json.dumps({"stages": {"ingest": {"status": ingest_status}}})})
+
+
+def test_last_successful_ingest_ignores_skipped_and_failed_runs(db):
+    real = plan_store.last_successful_ingest(session=db)
+    ok_day = date(2099, 3, 2)
+    _log_sync(db, ok_day, "ok")
+    _log_sync(db, ok_day + timedelta(days=1), "skipped")
+    _log_sync(db, ok_day + timedelta(days=2), "failed")
+    assert plan_store.last_successful_ingest(session=db) == max(d for d in (real, ok_day) if d)

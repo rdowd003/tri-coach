@@ -227,6 +227,20 @@ def log_run(command: str, plan_id: Optional[str], as_of: Optional[date],
     return int(row)
 
 
+def last_successful_ingest(session: Optional[Session] = None) -> Optional[date]:
+    """as_of of the latest `tri sync` whose ingest stage finished OK, or None if there isn't one.
+
+    Read from plan_runs.params, which sync writes with every stage's status. A skipped ingest
+    (--skip-ingest) or a run that failed doesn't count.
+    """
+    with _session_scope(session) as sess:
+        return sess.execute(text("""
+            SELECT max(as_of) FROM planning.plan_runs
+            WHERE command = 'sync'
+              AND params -> 'stages' -> 'ingest' ->> 'status' = 'ok'
+        """)).scalar_one()
+
+
 def update_calendar_event_ids(
     updates: dict[int, Optional[str]], session: Optional[Session] = None
 ) -> None:

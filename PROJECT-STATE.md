@@ -45,6 +45,7 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 - Python 3.12, virtualenv in `.venv/`.
 - 414 tests collected, all passing with Postgres up. Without Postgres, 381 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
 - `garminconnect` 0.3.x already exposes workout upload and scheduling calls.
+- `garminconnect` upgraded from 0.3.3 to 0.3.21 on 2026-12-05, after `tri sync` failed at ingest with "Failed to retrieve social profile". `pyproject.toml` still says `>=0.3.3`.
 - `notebooks/`, `data/`, `.env` and the Google token files are gitignored.
 
 ## Settled decisions

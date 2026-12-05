@@ -2,7 +2,8 @@
 
 Sync chains the existing commands and contacts Garmin only while it runs:
 
-  1. Ingest the last 3 days of activities + daily wellness (no intraday HR).
+  1. Ingest activities + daily wellness (no intraday HR) since the last successful ingest,
+     3 to 30 days back.
   2. Pull the owner's Notion edits (Date, Status, RPE, Feel, Notes) into Postgres.
   3. Reconcile plan status against activities (tag first, then date + sport).
   4. Rebuild metrics + analytics, only if step 1 actually brought in new data.
@@ -36,11 +37,17 @@ from tri.planner import plan_store
 
 log = get_logger(__name__)
 
-# Ingest window. Short on purpose: sync runs often, and a 3-day window covers a late upload or a
-# watch that synced a day behind without re-pulling months of history.
-INGEST_WINDOW_DAYS = 3
+# Ingest window: from the last successful sync ingest, so a week without syncing loses no days.
+# Never under 3 (a late upload or a watch that synced a day behind), never over 30 (no
+# re-pulling months of history; `tri ingest all` is for that). No ingest on record → 30.
+INGEST_MIN_DAYS = 3
+INGEST_MAX_DAYS = 30
 
 OK, SKIPPED, STUB, FAILED = "ok", "skipped", "stub", "failed"
+
+# Where an applied proposal re-renders the week's markdown. A module attribute so tests can point
+# it at tmp_path (tests/conftest.py does, for every test).
+PLANS_DIR = Path(__file__).parent.parent.parent.parent / "data" / "plans"
 
 
 @dataclass
@@ -137,9 +144,25 @@ def data_fingerprint(since: date, until: date) -> str:
 
 # === stages ===
 
-def stage_ingest(report: SyncReport, days: int) -> bool:
-    """Pull the recent window from Garmin. Returns True when the window's content changed."""
+def ingest_window_days(as_of: date, last_ingest: Optional[date]) -> int:
+    """Days to look back: back to the last successful ingest's date, clamped to 3..30."""
+    if last_ingest is None:
+        return INGEST_MAX_DAYS
+    return max(INGEST_MIN_DAYS, min(INGEST_MAX_DAYS, (as_of - last_ingest).days))
+
+
+def stage_ingest(report: SyncReport, days: Optional[int] = None) -> bool:
+    """Pull the recent window from Garmin. Returns True when the window's content changed.
+
+    `days` overrides the window (--days); otherwise it runs from the last successful ingest.
+    """
     end = report.as_of
+    if days is None:
+        try:
+            last = plan_store.last_successful_ingest()
+        except Exception as e:
+            raise SyncAborted("ingest", f"database unreachable ({e})") from e
+        days = ingest_window_days(end, last)
     start = end - timedelta(days=days)
 
     try:
@@ -166,7 +189,7 @@ def stage_ingest(report: SyncReport, days: int) -> bool:
     report.new_data = after != before
     report.add(StageResult(
         "ingest", OK,
-        f"{a} activities, {w} wellness days, {wt} weights "
+        f"{a} activities, {w} wellness days, {wt} weights since {start.isoformat()} "
         f"({'new data' if report.new_data else 'nothing new'})",
     ))
     return report.new_data
@@ -568,7 +591,7 @@ def _apply(client, flags, proposal, proposal_id: int, monday: date, plan_id: str
 
     result = pr.apply(
         proposal, monday, library, load_athlete_config(), recent_volume,
-        output_dir=project_root / "data" / "plans",
+        output_dir=PLANS_DIR,
     )
     plan_store.resolve_proposal(
         proposal_id, pr.STATUS_APPLIED, summary=f"applied: {proposal.summary}",
@@ -838,7 +861,7 @@ def stage_log_run(report: SyncReport) -> Optional[int]:
 
 # === orchestration ===
 
-def run_sync(as_of: date, *, days: int = INGEST_WINDOW_DAYS, skip_ingest: bool = False,
+def run_sync(as_of: date, *, days: Optional[int] = None, skip_ingest: bool = False,
              no_calendar: bool = False) -> SyncReport:
     """Run the stages in order. Raises SyncAborted if a stage stops the run."""
     report = SyncReport(as_of=as_of)
@@ -859,15 +882,17 @@ def run_sync(as_of: date, *, days: int = INGEST_WINDOW_DAYS, skip_ingest: bool =
 
 def sync_cmd(
     as_of: str = typer.Option(None, "--as-of", help="Treat this date as today (YYYY-MM-DD)"),
-    days: int = typer.Option(INGEST_WINDOW_DAYS, "--days", "-d", help="Ingest lookback window"),
+    days: Optional[int] = typer.Option(
+        None, "--days", "-d",
+        help="Ingest lookback window (default: since the last successful ingest, 3-30 days)"),
     skip_ingest: bool = typer.Option(False, "--skip-ingest", help="Don't contact Garmin; reconcile and push from what's already in the DB"),
     no_calendar: bool = typer.Option(False, "--no-calendar", help="Don't push to Google Calendar"),
 ) -> None:
     """Run the whole loop: ingest, reconcile, rebuild, push. Never prompts.
 
-    Ingests the last 3 days of activities and daily wellness (no intraday HR), reconciles the
-    plan against what was actually done, rebuilds metrics and analytics only if new data
-    arrived, and logs the run to planning.plan_runs.
+    Ingests activities and daily wellness (no intraday HR) since the last successful ingest
+    (3 to 30 days back), reconciles the plan against what was actually done, rebuilds metrics
+    and analytics only if new data arrived, and logs the run to planning.plan_runs.
     """
     from datetime import datetime
 

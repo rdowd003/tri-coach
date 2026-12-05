@@ -617,3 +617,78 @@ W49 recovered to the pre-test plan — all 8 pages matching title, date, status,
 calendar `1 created, 6 updated, 3 deleted`; 0 pages held by two rows. The retried phone step then
 ran clean end to end: proposal built, approved, applied, and **the same page moved to Saturday**
 with its history intact.
+
+# Part 4 follow-up — three fixes (2026-12-05)
+
+_Uncommitted on `phase-4-step-3-notion`. 662 tests pass with Postgres up (648 → 659 → 662 across
+the three fixes)._
+
+## 1. A test wrote the 2099-W02 week into `data/plans`
+
+**Cause.** `sync._apply` rendered an approved proposal to a hard-coded
+`project_root / "data" / "plans"`. The approval tests in `tests/test_notion_replan_stage.py`
+(fixture week 2099-W02) run that path, so every test run wrote real files.
+
+**Timestamps.** The eight files weren't all from 2026-11-29. The two oldest were created on
+2026-11-29 (overview at 19:59, monday-bike at 20:30, local time); the other six were created on
+2026-12-05 between 09:58:25 and 09:58:31. All eight had been rewritten at 09:58:31 that day, by
+the test run that morning.
+
+**Fix.** `sync.PLANS_DIR` is now a module attribute, and an autouse fixture in
+`tests/conftest.py` (`plans_dir_in_tmp`) points it at `tmp_path` for every test. The eight files
+were deleted. They're gitignored, so git shows no change. A full test run afterwards recreated none.
+
+**Database: nothing to clean up.** The read-only check found 0 rows for `plan_id = '2099-W02'` in
+`planning.planned_sessions`, `planning.plan_runs`, `planning.plan_weeks` and
+`planning.replan_proposals`. The `db` fixture rolls each test back, so no cleanup statements were
+needed and none were run.
+
+## 2. `tri sync` ingests from the last successful ingest
+
+| | |
+| --- | --- |
+| Source | `plan_store.last_successful_ingest()`: `max(as_of)` over `planning.plan_runs` where `command = 'sync'` and `params.stages.ingest.status = 'ok'`. A skipped ingest (`--skip-ingest`) and a failed run don't count |
+| Window | `ingest_window_days(as_of, last)` = days since that date, clamped to 3..30. The window starts on the last ingest's own day, so a day that was only partly synced is fetched again |
+| No ingest on record | 30 days |
+| `--days N` | Still overrides the window. The default is now "auto" instead of 3 |
+| Report | The ingest line names the start date: `… weights since 2026-11-28 (new data)` |
+
+**What the next real sync will do.** No sync has ever logged a successful ingest: every
+`plan_runs` row with `command = 'sync'` was `--skip-ingest` or failed (#112, "Failed to retrieve
+social profile"). So the first real `tri sync` will pull the full 30 days. After that the window
+shrinks back to the gap between syncs. Only `tri sync` records ingests here. A manual
+`tri ingest all` doesn't reset the window, so a sync after one may fetch more than it needs.
+That's harmless, because the ingest upserts.
+
+The docs now describe the new window: the module and command docstrings, and two lines in
+`CLAUDE.md`.
+
+Tests in `tests/test_sync.py`: 3-day minimum, reach-back to a 9-day-old ingest, 30-day cap, none
+on record, `--days` override, the clamp table, and a DB-backed check that skipped and failed runs
+are ignored.
+
+## 3. The Weeks "Sync result" names a proposal's added sessions
+
+Added sessions have no Notion row to carry the proposed change, so the count was all the owner
+saw. `proposals.summarize()` now replaces `N added` with the names. Labels use `slot_label`, so
+they read `Sat am run · Recovery jog 25` rather than `saturday run · …`. Multiple additions are
+separated by ` / `, because `, ` already separates the counts:
+
+```
+2099-W02: proposal awaiting approval: 2 dropped, 1 swapped, added: Mon pm bike · Z2 — 45 min / Tue am strength / …
+```
+
+The same summary is reused for `applied: …`. Proposals stored before this change keep their old
+summary. The `(unchanged)` line for a proposal that is already awaiting approval still shows no
+detail. That's unchanged and outside this fix.
+
+Tests: two unit tests for `summarize` in `tests/test_notion_proposals.py`, and one stage test in
+`tests/test_notion_replan_stage.py` that asserts every stored addition appears in the stage detail
+with an abbreviated day.
+
+## Also
+
+- `PROJECT-STATE.md`, under Baseline facts: `garminconnect` was upgraded from 0.3.3 to 0.3.21 on
+  2026-12-05, after "Failed to retrieve social profile".
+- **For the owner to apply:** `pyproject.toml` still pins `garminconnect>=0.3.3`. It should be
+  `>=0.3.21`, or a fresh `.venv` installs the version that fails.

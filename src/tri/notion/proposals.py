@@ -252,6 +252,15 @@ def slot_label(session) -> str:
     return f"{day} {slot}" if slot in ("am", "pm") else day
 
 
+def summarize(counts: dict, additions: list) -> str:
+    """One line for the Weeks `Sync result`. Additions are named: no Notion row carries them yet,
+    so this line is the only place the owner sees what a proposal would add."""
+    parts = [f"{n} {name}" for name, n in counts.items() if n and name != "added"]
+    if additions:
+        parts.append("added: " + " / ".join(additions))
+    return ", ".join(parts) or "no change"
+
+
 def build(
     plan_id: str,
     monday: date,
@@ -370,7 +379,7 @@ def build(
         counts["swapped"] += 1
 
     for new in diff["added"]:
-        label = f"{new.day} {new.sport}"
+        label = f"{slot_label(new)} {new.sport}"
         if new.workout:
             label += f" · {new.workout.name}"
         proposal.additions.append(label)
@@ -386,9 +395,7 @@ def build(
 
     changed_dates.update(proposal.move_resets.values())
     proposal.changed_dates = sorted(changed_dates)
-    proposal.summary = ", ".join(
-        f"{n} {name}" for name, n in counts.items() if n
-    ) or "no change"
+    proposal.summary = summarize(counts, proposal.additions)
     return proposal
 
 

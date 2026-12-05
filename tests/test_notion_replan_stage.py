@@ -659,3 +659,17 @@ def test_the_round_trip_leaves_no_second_page_to_adopt(db, week, notion_ready, m
     # No superseded run row keeps a page to be adopted through the shared Session ID.
     assert all(r.notion_page_id is None
                for r in rows if r.sport == "run" and r.status == "moved")
+
+
+def test_the_sync_result_names_what_a_proposal_adds(db, week, notion_ready, monkeypatch):
+    """Added sessions have no Notion row to carry the proposed text, so the line names them."""
+    _skip(db, week)
+    stage = _run_stage(_report(), notion_ready, monkeypatch)
+
+    row = plan_store.load_awaiting_proposal(PLAN_ID, session=db)
+    additions = row["proposal"]["additions"]
+    assert additions, "the sparse fixture week should gain sessions"
+    assert "added: " in stage.detail
+    for label in additions:
+        assert label in stage.detail
+        assert label.split()[0] in {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
