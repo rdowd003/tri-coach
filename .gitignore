@@ -49,3 +49,4 @@ data/exports/
 data/logs/
 *.duckdb
 data/locks/
+data/backups/
