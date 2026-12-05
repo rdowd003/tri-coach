@@ -117,12 +117,21 @@ def read_flags(client: NotionClient, data_source_id: str, plan_id: str) -> WeekF
     )
 
 
-def requested_syncs(client: NotionClient, data_source_id: str) -> list[WeekFlags]:
-    """Every week row with `Sync requested` ticked. The only call the 15-minute poll makes."""
+def requested_syncs(client: NotionClient, data_source_id: str,
+                    plan_ids: list[str]) -> list[WeekFlags]:
+    """The week rows among `plan_ids` with `Sync requested` ticked. One query: the only Notion
+    call the 15-minute poll makes when nothing is ticked.
+
+    Limited to the given weeks, so a tick left on an old row can't trigger syncs forever.
+    """
     response = client.query(
         data_source_id,
-        filter_={"property": sc.WEEK_SYNC_REQUESTED, "checkbox": {"equals": True}},
-        page_size=25,
+        filter_={"and": [
+            {"property": sc.WEEK_SYNC_REQUESTED, "checkbox": {"equals": True}},
+            {"or": [{"property": sc.WEEK_TITLE, "title": {"starts_with": plan_id}}
+                    for plan_id in plan_ids]},
+        ]},
+        page_size=len(plan_ids) or 1,
     )
     out = []
     for page in response.get("results") or []:
@@ -167,15 +176,24 @@ def set_replan_state(client: NotionClient, page_id: str, state: str,
     client.update_page(page_id, properties)
 
 
-def clear_sync_request(client: NotionClient, page_id: str, last_sync: date,
+def clear_sync_request(client: NotionClient, page_id: str, last_sync,
                        result: str) -> None:
-    """Untick `Sync requested` and record what happened.
+    """Untick `Sync requested` and record what happened. `last_sync` is an aware datetime.
 
-    Cleared even when the run failed, so a failing sync can't re-trigger every 15 minutes; the
+    The poll calls this before the sync runs (result "running…") and again with the outcome.
+    Cleared even when the run fails, so a failing sync can't re-trigger every 15 minutes; the
     reason goes into `Sync result`.
     """
     client.update_page(page_id, {
         sc.WEEK_SYNC_REQUESTED: sc.checkbox(False),
-        sc.WEEK_LAST_SYNC: sc.date_value(last_sync),
+        sc.WEEK_LAST_SYNC: sc.datetime_value(last_sync),
+        sc.WEEK_SYNC_RESULT: sc.rich_text(result),
+    })
+
+
+def restore_sync_request(client: NotionClient, page_id: str, result: str) -> None:
+    """Tick `Sync requested` again: the poll cleared it but another sync got the lock first."""
+    client.update_page(page_id, {
+        sc.WEEK_SYNC_REQUESTED: sc.checkbox(True),
         sc.WEEK_SYNC_RESULT: sc.rich_text(result),
     })

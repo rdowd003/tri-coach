@@ -692,3 +692,97 @@ with an abbreviated day.
   2026-12-05, after "Failed to retrieve social profile".
 - **For the owner to apply:** `pyproject.toml` still pins `garminconnect>=0.3.3`. It should be
   `>=0.3.21`, or a fresh `.venv` installs the version that fails.
+
+# Part 5: the Sync button poll (2026-12-05)
+
+_Uncommitted on `phase-4-step-3-notion`. The plan is in `notes/plans_temp/step-3-part-5-plan.md`,
+with your answers: clear first, plan-next-week takes the lock, config errors notify once a day,
+idle ticks logged. 712 tests pass with Postgres up (662 before part 5). `launchctl` was not run.
+Neither job is installed._
+
+## Files
+
+| File | What |
+| --- | --- |
+| `src/tri/commands/notion.py` | **New.** `tri notion poll`. `poll()` takes every collaborator as an argument (settings, client, lock check, sync runner, `plan_runs` reader, clock, notifier); the defaults are the real ones |
+| `src/tri/runlock.py` | **New.** `flock` on `data/locks/sync.lock`. `hold(wait_sec)`, `is_held()`, `EXIT_BUSY = 75` |
+| `src/tri/commands/sync.py` | `sync_cmd` holds the lock. If it's busy: message, exit 75, no notification. The body moved unchanged into `_sync_locked` |
+| `src/tri/commands/plan_week.py` | `plan-next-week` holds the lock and waits up to 10 minutes (`PLAN_LOCK_WAIT_SEC`). If it times out: notification, exit 75 |
+| `src/tri/notion/weeks.py` | `requested_syncs` takes the plan ids and filters on them. `clear_sync_request` writes an aware datetime, as the push does. New `restore_sync_request` |
+| `src/tri/cli.py` | Registers the `notion` sub-app |
+| `scripts/notion-poll.sh` | **New.** Wrapper: project dir, venv, `TRI_NON_INTERACTIVE=1`, appends to `data/logs/notion-poll.log` |
+| `scripts/trim-log.sh` | **New.** `trim_log FILE`: past 1 MB, keep the last 2000 lines. Sourced by both wrappers before they start appending |
+| `scripts/sync.sh` | Trims `sync.log`; otherwise unchanged |
+| `scripts/launchd/com.tricoach.notion-poll.plist` | **New.** `StartInterval` 900, `RunAtLoad` true, `TRI_NON_INTERACTIVE=1`. `plutil -lint` OK |
+| `scripts/launchd/com.tricoach.sync.plist` | Header comment only. It said "no Notion poll" |
+| `notes/SYNC-SETUP.md` | Three triggers and two schedules. Install, verify and uninstall for each job, an end-to-end button test, the lock, the logs |
+| `PROJECT-STATE.md` | Step 3 done, the poll under settled decisions, migrated through 008, test count. The "what is not built" lines that said Notion was a stub are fixed |
+| `CLAUDE.md` | The scheduling lines: two jobs, the lock |
+
+## One tick
+
+1. **Not configured, or the lock is held:** log a line, exit 0, no Notion call. The box stays
+   ticked.
+2. **One query:** `Sync requested = true AND (Week starts_with <this week> OR <next week>)`.
+   The weeks come from `sync._sync_window`, so the poll and the push agree on which two rows
+   they mean. A tick left on an old week is ignored.
+3. **Nothing ticked:** log `idle`, exit 0. This path has been one Notion read since step 2.
+4. **Ticked:** clear each ticked row (`running…`, `Last sync` = now), then run `sync.sh` in its
+   own process group, with a 30-minute timeout that kills the whole group.
+5. **Outcome:** from the newest `plan_runs` sync row since the start, read with a 30-second margin
+   for the Docker clock:
+
+   | Case | `Sync result` |
+   | --- | --- |
+   | Success | `ok: <summary>` |
+   | Failure | `failed: <stage>: <reason>` |
+   | Postgres down (in the summary, or when reading it) | `failed: Postgres not reachable, is Docker running?` |
+   | No row | `failed: sync.sh exited N, see data/logs/sync.log` |
+
+6. **Exit 75** (another sync won the race after step 1): the box is ticked again with
+   `waiting: another sync was running`.
+
+## Notifications
+
+`tri sync` already notifies on its own failures, so the poll doesn't repeat them. The poll
+notifies only when:
+- `sync.sh` is missing or timed out;
+- the sync ran but its outcome couldn't be written back to Notion;
+- a box couldn't be re-ticked after losing the race;
+- Notion refused the token or the database (401, 403, 404 or any other 4xx). This one is limited
+  to once a day by `data/logs/notion-poll.config-error`.
+
+Treated as unreachable and silent: network errors, timeouts, 429 and 5xx after the client's
+retries.
+
+## Tests
+
+50 new tests:
+
+| File | Tests | Covers |
+| --- | --- | --- |
+| `tests/test_notion_poll.py` | 32 | Every tick path |
+| `tests/test_runlock.py` | 7 | The lock |
+| `tests/test_launch_scripts.py` | 10 | Log trimming at small limits and at the 1 MB / 2000-line defaults, `zsh -n` on the scripts, the plist |
+| `tests/test_notion_push.py` | +1 | Two existing tests rewritten for the two-week filter and the aware `Last sync`, plus one for `restore_sync_request` |
+
+`tests/conftest.py` gains `sync_lock_in_tmp`, which applies to every test, so tests never take
+the real lock.
+
+The test worth knowing about checks that the idle tick makes exactly one Notion call, with no
+writes and no sync. In that test, `tri.db.get_engine`, `tri.db.db_session`, the Garmin
+`get_client` and the Google `get_credentials` are all patched to raise. No test talks to live
+Notion.
+
+## Known edges
+
+- If the clear in step 4 partly fails (the first row is cleared, then Notion drops), the poll
+  exits without syncing, and the next tick sees only the still-ticked row. You may need to tick
+  the first row again.
+- `trim_log` runs before a wrapper starts appending. If it trims `sync.log` while a different sync
+  is still writing, the tail of that other run's log is lost. The lock makes that rare: it needs
+  `sync.sh` started while another sync holds the lock, which then exits 75 at once.
+- `NotionError(0, "no_data_source")` from discovery counts as unreachable. It only applies when
+  `NOTION_WEEKS_DS_ID` is unset, and it's set.
+- I did not run a live tick. A live idle tick is one read-only query, but with a box ticked it
+  would start a real sync. The SYNC-SETUP verify steps cover it once the job is installed.

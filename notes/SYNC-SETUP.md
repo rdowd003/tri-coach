@@ -1,17 +1,23 @@
 # Running `tri sync` without a terminal
 
-_Phase 4 step 2. Two triggers, one schedule._
+_Phase 4 steps 2 and 3. Three triggers, two schedules._
 
 | Trigger | What runs | When |
 | --- | --- | --- |
 | Menu-bar Shortcut | `tri sync` | On demand |
-| launchd job | `tri sync`, then `tri plan-next-week` | Sunday 18:00 |
+| Sync button in Notion (`Sync requested` on a Weeks row) | `tri sync`, through the poll job | Within 15 minutes of the tick |
+| Sunday launchd job | `tri sync`, then `tri plan-next-week` | Sunday 18:00 |
 
-That's the whole schedule. No daily run, and no 15-minute Notion poll — the Sync button in
-Notion comes with step 3.
+There is no daily run. `tri sync` never plans a week. The Sunday job plans in a second step,
+after sync, so next week is built on data that was just pulled.
 
-`tri sync` never plans a week; the Sunday job plans in a second step, after sync, so next week
-is built on data that was just pulled.
+**One sync at a time.** `tri sync` and `tri plan-next-week` hold a lock on
+`data/locks/sync.lock`:
+- A second `tri sync` prints `another sync is running` and exits 75, without a notification.
+- The poll skips its tick and leaves the box ticked.
+- `plan-next-week` waits up to 10 minutes for the lock.
+
+The kernel drops the lock when the process exits, so a crashed run can't leave it held.
 
 ## Prerequisites
 
@@ -20,7 +26,9 @@ is built on data that was just pulled.
 - A Garmin token in `data/tokens/` and a Google token at `config/google_token.json`. Both are
   refreshed by running the command once from a terminal — unattended runs never prompt.
 
-## The Sunday job
+## The Sunday job (`com.tricoach.sync`)
+
+Install:
 
 ```bash
 cp scripts/launchd/com.tricoach.sync.plist ~/Library/LaunchAgents/
@@ -28,28 +36,81 @@ launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.tricoach.sync.plist
 launchctl enable gui/$UID/com.tricoach.sync
 ```
 
-Check it, run it now, remove it:
+Verify:
 
 ```bash
 launchctl print gui/$UID/com.tricoach.sync | grep -E 'state|last exit|runs'
-launchctl kickstart -p gui/$UID/com.tricoach.sync    # run immediately, same as Sunday
-launchctl bootout gui/$UID/com.tricoach.sync         # unload; re-bootstrap after editing
-```
-
-The plist must be re-bootstrapped after any edit — launchd caches it on load.
-
-Output goes to `data/logs/sync.log` (gitignored), appended, newest at the bottom:
-
-```bash
+launchctl kickstart -p gui/$UID/com.tricoach.sync    # run it now, same as Sunday: sync + plan
 tail -40 data/logs/sync.log
 ```
 
-If the Mac is asleep at 18:00, launchd runs the job when it next wakes. If it's powered off, the
-run is missed — the menu-bar Shortcut covers that.
+Uninstall:
 
-The clone path is baked into the plist as
-`$HOME/Documents/Development/Sandbox/tri-coach/scripts/sync.sh`. Moving the repo means editing
-that line, or setting `TRI_PROJECT_DIR` in the plist's `EnvironmentVariables`.
+```bash
+launchctl bootout gui/$UID/com.tricoach.sync
+rm ~/Library/LaunchAgents/com.tricoach.sync.plist
+```
+
+If the Mac is asleep at 18:00, launchd runs the job when it next wakes. If it's powered off, the
+run is missed. The menu-bar Shortcut or the Notion button covers that.
+
+## The Notion poll (`com.tricoach.notion-poll`)
+
+Every 15 minutes, and once when it's loaded, the poll runs `scripts/notion-poll.sh`, which runs
+`tri notion poll`:
+
+| Situation | What happens |
+| --- | --- |
+| A sync is running | Tick skipped, box left ticked. No Notion call |
+| Neither this week's nor next week's row is ticked | One Notion read, nothing else. No Garmin, Google or Postgres |
+| Either row ticked | The ticked rows are cleared (`Sync result` = `running…`), `scripts/sync.sh` runs once, and then `Sync result` and `Last sync` get the outcome |
+| Sync fails | The box stays cleared and `Sync result` says why, e.g. `failed: Postgres not reachable, is Docker running?`. `tri sync` posts the notification |
+| Notion unreachable | Silent; the next tick tries again |
+| Notion refuses the token or the database | A notification, at most once a day |
+
+Install:
+
+```bash
+cp scripts/launchd/com.tricoach.notion-poll.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.tricoach.notion-poll.plist
+launchctl enable gui/$UID/com.tricoach.notion-poll
+```
+
+Verify:
+
+```bash
+launchctl print gui/$UID/com.tricoach.notion-poll | grep -E 'state|last exit|runs|run interval'
+tail -5 data/logs/notion-poll.log     # one line per tick: "… poll: idle — nothing requested (…)"
+```
+
+`RunAtLoad` is on, so the bootstrap itself writes the first line. To test the button end to end:
+1. Tick `Sync requested` on this week's row in Notion.
+2. Run `launchctl kickstart -p gui/$UID/com.tricoach.notion-poll`, or wait for the next tick.
+3. Within a minute `Sync result` should read `running…`. When the sync finishes, it should read
+   `ok: …`.
+4. `tail -40 data/logs/sync.log` shows the sync itself.
+
+Uninstall:
+
+```bash
+launchctl bootout gui/$UID/com.tricoach.notion-poll
+rm ~/Library/LaunchAgents/com.tricoach.notion-poll.plist
+```
+
+The poll needs Docker only when a box is ticked. An idle tick never touches Postgres.
+
+## Both jobs
+
+- **After editing a plist,** `bootout` and `bootstrap` it again: launchd caches the plist on load.
+- **Moving the repo** means editing the path baked into each plist
+  (`$HOME/Documents/Development/Sandbox/tri-coach/scripts/…`), or setting `TRI_PROJECT_DIR` in
+  each plist's `EnvironmentVariables`.
+- **Logs** are appended in `data/logs/` (gitignored), newest at the bottom:
+  - `sync.log`: every sync, whichever trigger started it.
+  - `notion-poll.log`: one line per poll tick.
+
+  Each wrapper trims its own log to the last 2000 lines once it passes 1 MB, before it starts
+  appending.
 
 ## The menu-bar Shortcut
 
@@ -81,7 +142,8 @@ WHERE command = 'sync' ORDER BY run_at DESC LIMIT 5;
 | --- | --- |
 | Garmin login needs you | `tri ingest activities -d 3` in a terminal, enter the MFA code |
 | Google Calendar login needs you | `tri calendar setup` in a terminal |
-| database unreachable | Start Docker Desktop, then re-run the Shortcut |
+| database unreachable | Start Docker Desktop, then re-run the Shortcut or tick the box again |
+| tri Notion poll needs attention | The Notion token was refused or a database id is wrong: check `NOTION_*` in `.env` and that both databases are shared with the integration |
 
 To debug a stage without touching Garmin: `tri sync --skip-ingest`. To see what a run would
 report for a past day: `tri sync --skip-ingest --as-of 2026-11-24`.

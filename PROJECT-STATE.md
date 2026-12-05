@@ -4,7 +4,7 @@ _Rebuilt 2026-11-28 from the code at commit `d9d19fd` and the project chat histo
 
 ## Where things stand
 
-Phases 1, 1.5 and 2 are complete. Phase 3 stopped after steps 1, 2, 2.5, 3 and 6. Phase 4 is specified in `notes/PHASE-4-SPEC.md`; steps 1 (housekeeping) and 2 (sync command) are done. Step 3 (the Notion Sessions database) is next.
+Phases 1, 1.5 and 2 are complete. Phase 3 stopped after steps 1, 2, 2.5, 3 and 6. Phase 4 is specified in `notes/PHASE-4-SPEC.md`; steps 1 (housekeeping), 2 (sync command) and 3 (Notion Sessions and Weeks, replan proposals, the Sync button poll) are done. Step 4 (Garmin workout push) is next.
 
 The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has passed, and no 2027 race is planned. The planner now handles that directly — an unset or past race plans base-phase weeks on a 4-week rotation. The placeholder-date workaround is no longer needed, and `athlete.yaml` needs no edit.
 
@@ -26,6 +26,7 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 | `tri sync` — ingest, reconcile, conditional rebuild, calendar push, `plan_runs` row | Working | `commands/sync.py` |
 | Unattended auth: MFA and Google browser flow refused without a terminal | Working | `src/tri/notify.py`, `ingest/garmin_client.py`, `calendar/auth.py` |
 | Sunday 18:00 launchd job and menu-bar Shortcut | Written, not installed | `scripts/sync.sh`, `scripts/launchd/`, `notes/SYNC-SETUP.md` |
+| Notion Sync button: 15-minute poll of `Sync requested`, one sync at a time (`data/locks/sync.lock`) | Written, not installed | `commands/notion.py`, `runlock.py`, `scripts/notion-poll.sh`, `scripts/launchd/` |
 | Fill-loop sport fallback (a gated sport no longer wastes open days) | Working | `planner/scheduler.py` |
 | Return-to-training mode (easy-only sessions, no intensity, hour cuts, self-ending ramp) | Working | `planner/return_mode.py`, `planner/scheduler.py` |
 
@@ -36,14 +37,14 @@ The A-race in `config/athlete.yaml` (USAT Sprint Nationals, 2026-08-08) has pass
 - Push of structured workouts to the Garmin watch. Now Phase 4 step 4.
 - Any UI, agent, Notion or Zwift integration. All Phase 4.
 - `--pin`, `--no-strength`, `tri move`, `tri set-threshold`, the iOS check-in Shortcut. Never started.
-- Automatic replan inside sync. The stage detects skipped/moved sessions and reports them; proposing and applying a replan needs the Notion approval flow from step 3.
-- Sync's Notion pull/push and Garmin workout push. Stubs that report which step owns them.
+- Automatic replan inside sync. Sync proposes a replan in Notion and applies it only once approved there.
+- Sync's Garmin workout push. A stub that reports step 4 owns it.
 
 ## Baseline facts
 
-- Database `tri_coach`, user `tri`, Postgres 16 in Docker. Migrated through 007.
+- Database `tri_coach`, user `tri`, Postgres 16 in Docker. Migrated through 008.
 - Python 3.12, virtualenv in `.venv/`.
-- 414 tests collected, all passing with Postgres up. Without Postgres, 381 pass and 33 skip (all database-backed); on a fresh clone the 3 notebook tests skip too.
+- 712 tests collected, all passing with Postgres up (2026-12-05). Database-backed tests skip without Postgres; on a fresh clone the 3 notebook tests skip too.
 - `garminconnect` 0.3.x already exposes workout upload and scheduling calls.
 - `garminconnect` upgraded from 0.3.3 to 0.3.21 on 2026-12-05, after `tri sync` failed at ingest with "Failed to retrieve social profile". `pyproject.toml` still says `>=0.3.3`.
 - `notebooks/`, `data/`, `.env` and the Google token files are gitignored.
@@ -120,7 +121,9 @@ week-3 margin is 4.1 mi against a 4.0 threshold at the slower pace.
 
 **Phase 4 choices.** Notion is the interactive surface and nothing is hosted. Sync is manual to start, triggered by a Notion button or a Mac Shortcut, with one scheduled run on Sunday evening. Garmin is contacted only during a sync. Replans wait for the owner's approval in Notion until automatic replans are switched on. The watch is a Forerunner 945 and Zwift runs on an iPad.
 
-**Sync triggers (2026-11-28).** `tri sync` syncs only; it never plans a week. The Sunday 18:00 launchd job runs `tri sync` and then `tri plan-next-week`, in that order, so the plan is built on data just pulled — and plans even if sync failed, rather than leaving Monday with no plan. The menu-bar Shortcut runs `tri sync` alone. That is the only schedule: no daily run, and no 15-minute Notion poll until step 3 needs one.
+**Sync triggers (2026-11-28).** `tri sync` syncs only; it never plans a week. The Sunday 18:00 launchd job runs `tri sync` and then `tri plan-next-week`, in that order, so the plan is built on data just pulled — and plans even if sync failed, rather than leaving Monday with no plan. The menu-bar Shortcut runs `tri sync` alone. No daily run.
+
+**The Sync button (step 3 part 5, 2026-12-05).** A second launchd job, `com.tricoach.notion-poll`, runs `tri notion poll` every 15 minutes. An idle tick is one Notion read of the Weeks rows for this week and next, and touches nothing else. A tick on either row runs `scripts/sync.sh` once. The poll clears the box *before* the run (`Sync result` = `running…`) and writes the outcome after, so a Notion outage after the run can't re-trigger Garmin and a tick made during the run survives. A failed sync still clears the box. `tri sync` and `tri plan-next-week` hold an exclusive lock: a second `tri sync` exits 75 without notifying, the poll skips its tick and leaves the box ticked, and plan-next-week waits up to 10 minutes. Notion unreachable is silent; Notion refusing the token or the database notifies at most once a day. `sync.log` and `notion-poll.log` are trimmed to their last 2000 lines past 1 MB.
 
 ## Known issues
 

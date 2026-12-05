@@ -494,6 +494,10 @@ def plan_this_week_cmd(
     )
 
 
+#: How long plan-next-week waits for a running sync before giving up.
+PLAN_LOCK_WAIT_SEC = 600
+
+
 def plan_next_week_cmd(
     output: str = typer.Option("data/plans", "--output", "-o", help="Output directory"),
     no_db: bool = typer.Option(False, "--no-db", help="Skip database lookups"),
@@ -504,17 +508,32 @@ def plan_next_week_cmd(
     update_past: bool = typer.Option(False, "--update-past", help="Also re-sync calendar events on days already past (default: leave past days untouched)"),
     off: list[str] = typer.Option(None, "--off", help="Day(s) you're taking off work — lean in, don't rest there. Repeatable, e.g. --off friday"),
 ) -> None:
-    """Plan the upcoming calendar week (next Monday through following Sunday)."""
-    _run_plan(
-        monday_of_next_week(), output, no_db,
-        command="plan-next-week",
-        off=off,
-        update_past=update_past,
-        force_testing_week=test_week,
-        test_length_full=test_length_full,
-        force_race_sim=race_sim,
-        no_calendar=no_calendar,
-    )
+    """Plan the upcoming calendar week (next Monday through following Sunday).
+
+    Holds the sync lock, waiting up to 10 minutes for it: a sync started by the Notion poll must
+    not write next week's rows while this plans them.
+    """
+    from tri import runlock
+    from tri.notify import notify
+
+    try:
+        with runlock.hold(wait_sec=PLAN_LOCK_WAIT_SEC):
+            _run_plan(
+                monday_of_next_week(), output, no_db,
+                command="plan-next-week",
+                off=off,
+                update_past=update_past,
+                force_testing_week=test_week,
+                test_length_full=test_length_full,
+                force_race_sim=race_sim,
+                no_calendar=no_calendar,
+            )
+    except runlock.LockBusy:
+        message = f"a sync held the lock for {PLAN_LOCK_WAIT_SEC // 60} minutes; next week not planned"
+        typer.echo(f"tri plan-next-week: {message}")
+        notify("tri plan-next-week failed", message)
+        raise typer.Exit(runlock.EXIT_BUSY)
+
 
 
 def plan_week_cmd(

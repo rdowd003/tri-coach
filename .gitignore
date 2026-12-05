@@ -48,3 +48,4 @@ data/plans/
 data/exports/
 data/logs/
 *.duckdb
+data/locks/

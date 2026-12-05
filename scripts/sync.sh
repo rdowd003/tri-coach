@@ -19,6 +19,8 @@ cd "$PROJECT_DIR" || { echo "tri sync: no project dir at $PROJECT_DIR" >&2; exit
 [[ -x "$TRI" ]] || { echo "tri sync: no tri executable at $TRI" >&2; exit 1 }
 
 mkdir -p data/logs
+source "$PROJECT_DIR/scripts/trim-log.sh"
+trim_log data/logs/sync.log
 exec >> data/logs/sync.log 2>&1
 
 export TRI_NON_INTERACTIVE=1

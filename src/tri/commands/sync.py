@@ -896,9 +896,23 @@ def sync_cmd(
     """
     from datetime import datetime
 
-    from tri.notify import notify
+    from tri import runlock
 
     as_of_date = datetime.strptime(as_of, "%Y-%m-%d").date() if as_of else date.today()
+
+    # One sync at a time. No notification: the run already in progress will report, and the
+    # Notion poll treats this exit code as "try again next tick".
+    try:
+        with runlock.hold():
+            _sync_locked(as_of_date, days, skip_ingest, no_calendar)
+    except runlock.LockBusy:
+        typer.echo("tri sync: another sync is running; nothing done.")
+        raise typer.Exit(runlock.EXIT_BUSY)
+
+
+def _sync_locked(as_of_date: date, days: Optional[int], skip_ingest: bool,
+                 no_calendar: bool) -> None:
+    from tri.notify import notify
 
     try:
         report = run_sync(as_of_date, days=days, skip_ingest=skip_ingest,

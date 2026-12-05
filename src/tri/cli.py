@@ -8,6 +8,7 @@ from tri.commands import (
     ingest,
     match,
     metrics,
+    notion,
     plan_week,
     replan,
     status,
@@ -37,6 +38,7 @@ app.command("plan-this-week")(plan_week.plan_this_week_cmd)
 app.command("plan-next-week")(plan_week.plan_next_week_cmd)
 app.command("replan")(replan.replan_cmd)
 app.command("sync")(sync.sync_cmd)
+app.add_typer(notion.app, name="notion", help="Notion: the Sync button poll")
 
 
 @app.callback()

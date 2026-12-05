@@ -344,21 +344,36 @@ def test_read_flags_reads_the_controls():
     assert flags.replan_state == sc.REPLAN_AWAITING
 
 
-def test_requested_syncs_filters_on_the_checkbox():
+def test_requested_syncs_filters_on_the_checkbox_and_the_two_weeks():
     recorder = Recorder(query_results=[])
-    nw.requested_syncs(_client(recorder), WEEKS_DS)
-    assert recorder.queries()[0]["body"]["filter"] == {
-        "property": sc.WEEK_SYNC_REQUESTED, "checkbox": {"equals": True}
-    }
+    nw.requested_syncs(_client(recorder), WEEKS_DS, ["2026-W49", "2026-W50"])
+    body = recorder.queries()[0]["body"]
+    assert body["filter"] == {"and": [
+        {"property": sc.WEEK_SYNC_REQUESTED, "checkbox": {"equals": True}},
+        {"or": [{"property": sc.WEEK_TITLE, "title": {"starts_with": "2026-W49"}},
+                {"property": sc.WEEK_TITLE, "title": {"starts_with": "2026-W50"}}]},
+    ]}
+    assert body["page_size"] == 2
 
 
 def test_clear_sync_request_unticks_and_records():
+    from datetime import timezone
+
     recorder = Recorder()
-    nw.clear_sync_request(_client(recorder), "page_week", date(2026, 11, 30), "ok: 5 sessions")
+    when = datetime(2026, 11, 30, 18, 5, tzinfo=timezone.utc)
+    nw.clear_sync_request(_client(recorder), "page_week", when, "ok: 5 sessions")
     body = recorder.patches()[0]["body"]["properties"]
     assert body[sc.WEEK_SYNC_REQUESTED] == {"checkbox": False}
-    assert body[sc.WEEK_LAST_SYNC] == {"date": {"start": "2026-11-30"}}
+    assert body[sc.WEEK_LAST_SYNC] == sc.datetime_value(when)
+    assert "T18:05" in body[sc.WEEK_LAST_SYNC]["date"]["start"]
     assert body[sc.WEEK_SYNC_RESULT]["rich_text"][0]["text"]["content"] == "ok: 5 sessions"
+
+
+def test_restore_sync_request_ticks_the_box_again():
+    recorder = Recorder()
+    nw.restore_sync_request(_client(recorder), "page_week", "waiting: another sync was running")
+    body = recorder.patches()[0]["body"]["properties"]
+    assert body[sc.WEEK_SYNC_REQUESTED] == {"checkbox": True}
 
 
 def test_set_replan_state_can_clear_the_approval():

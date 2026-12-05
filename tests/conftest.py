@@ -86,6 +86,17 @@ def plans_dir_in_tmp(tmp_path, monkeypatch):
     return target
 
 
+@pytest.fixture(autouse=True)
+def sync_lock_in_tmp(tmp_path, monkeypatch):
+    """Tests take the sync lock in tmp_path, never data/locks: a real sync must not fail a test,
+    and a test must not block a real sync."""
+    import tri.runlock as runlock
+
+    target = tmp_path / "locks" / "sync.lock"
+    monkeypatch.setattr(runlock, "LOCK_PATH", target)
+    return target
+
+
 @pytest.fixture
 def db():
     try:
