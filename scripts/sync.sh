@@ -12,7 +12,7 @@
 
 set -u
 
-PROJECT_DIR="${TRI_PROJECT_DIR:-$HOME/Documents/Development/Sandbox/tri-coach}"
+PROJECT_DIR="${TRI_PROJECT_DIR:-$HOME/Repositories/tri-coach}"
 TRI="$PROJECT_DIR/.venv/bin/tri"
 
 cd "$PROJECT_DIR" || { echo "tri sync: no project dir at $PROJECT_DIR" >&2; exit 1 }

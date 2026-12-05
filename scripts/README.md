@@ -5,7 +5,7 @@ Two bash scripts to dump and restore the postgres DB.
 ## Install
 
 ```bash
-cd ~/Documents/Development/Sandbox/tri-coach
+cd ~/Repositories/tri-coach
 tar xzf ~/Downloads/tri-coach-backup-scripts.tar.gz
 cp tri-coach-backup-scripts/scripts/*.sh scripts/
 chmod +x scripts/backup_db.sh scripts/restore_db.sh

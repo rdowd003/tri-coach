@@ -19,7 +19,7 @@
     <array>
         <string>/bin/zsh</string>
         <string>-lc</string>
-        <string>"$HOME/Documents/Development/Sandbox/tri-coach/scripts/sync.sh" --plan-next-week</string>
+        <string>"$HOME/Repositories/tri-coach/scripts/sync.sh" --plan-next-week</string>
     </array>
 
     <key>StartCalendarInterval</key>

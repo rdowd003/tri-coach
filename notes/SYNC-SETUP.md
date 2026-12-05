@@ -103,7 +103,7 @@ The poll needs Docker only when a box is ticked. An idle tick never touches Post
 
 - **After editing a plist,** `bootout` and `bootstrap` it again: launchd caches the plist on load.
 - **Moving the repo** means editing the path baked into each plist
-  (`$HOME/Documents/Development/Sandbox/tri-coach/scripts/…`), or setting `TRI_PROJECT_DIR` in
+  (`$HOME/Repositories/tri-coach/scripts/…`), or setting `TRI_PROJECT_DIR` in
   each plist's `EnvironmentVariables`.
 - **Logs** are appended in `data/logs/` (gitignored), newest at the bottom:
   - `sync.log`: every sync, whichever trigger started it.
@@ -119,7 +119,7 @@ The poll needs Docker only when a box is ticked. An idle tick never touches Post
 3. Set **Shell** to `/bin/zsh`, **Pass Input** to `to stdin`, and the script to:
 
    ```
-   "$HOME/Documents/Development/Sandbox/tri-coach/scripts/sync.sh"
+   "$HOME/Repositories/tri-coach/scripts/sync.sh"
    ```
 
    No arguments — the Shortcut syncs only. Planning stays on the Sunday job.

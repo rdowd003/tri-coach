@@ -21,7 +21,7 @@
     <array>
         <string>/bin/zsh</string>
         <string>-lc</string>
-        <string>"$HOME/Documents/Development/Sandbox/tri-coach/scripts/notion-poll.sh"</string>
+        <string>"$HOME/Repositories/tri-coach/scripts/notion-poll.sh"</string>
     </array>
 
     <key>StartInterval</key>
