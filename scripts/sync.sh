@@ -2,7 +2,7 @@
 # Entry point for every unattended tri sync: the launchd job and the menu-bar Shortcut.
 #
 #   scripts/sync.sh                     sync only  (what the Shortcut runs)
-#   scripts/sync.sh --plan-next-week    sync, then plan next week  (the Sunday job)
+#   scripts/sync.sh --plan-next-week    sync, plan next week, back up the DB  (the Sunday job)
 #
 # Why a wrapper: launchd and Shortcuts start with no project directory, no virtualenv and no
 # terminal. This pins all three, appends to one log, and marks the run non-interactive so a
@@ -37,6 +37,14 @@ if [[ "${1:-}" == "--plan-next-week" ]]; then
     # already posted a notification saying it needs attention.
     "$TRI" plan-next-week
     plan_status=$?
+
+    # Weekly backup, last so it captures the new plan. A failure is logged and notified but
+    # never changes the exit code: the sync and the plan are what the job reports on.
+    if ! "$PROJECT_DIR/scripts/backup_db.sh" weekly; then
+        echo "--- backup FAILED, see the lines above"
+        osascript -e 'display notification "Weekly database backup failed, see data/logs/sync.log" with title "tri backup"' \
+            >/dev/null 2>&1 || true
+    fi
 fi
 
 echo "--- exit: sync=$sync_status plan=$plan_status"

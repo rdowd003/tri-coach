@@ -24,16 +24,26 @@ else
   OUTFILE="$BACKUP_DIR/tri_coach-${TIMESTAMP}.sql.gz"
 fi
 
+PARTIAL="$OUTFILE.partial"
+# Whatever happens, no .partial is left behind. After a successful mv it no longer exists.
+trap 'rm -f "$PARTIAL"' EXIT
+
 echo "Dumping tri_coach to $OUTFILE..."
 
-# pg_dump runs inside the container; gzipped on the way out
-docker compose exec -T postgres pg_dump \
+# pg_dump runs inside the container; gzipped on the way out. Written to .partial and renamed
+# only when both pg_dump and gzip succeed, so a failed run never leaves a file that looks like
+# a real backup.
+if ! docker compose exec -T postgres pg_dump \
   -U tri \
   -d tri_coach \
   --no-owner \
   --clean \
   --if-exists \
-  | gzip > "$OUTFILE"
+  | gzip > "$PARTIAL"; then
+  echo "Backup FAILED: pg_dump or gzip exited nonzero. Nothing written." >&2
+  exit 1
+fi
+mv "$PARTIAL" "$OUTFILE"
 
 SIZE=$(du -h "$OUTFILE" | cut -f1)
 echo "Done. $OUTFILE ($SIZE)"

@@ -25,7 +25,7 @@ if [ -z "${VIRTUAL_ENV:-}" ]; then
     if ! command -v uv >/dev/null 2>&1; then
         python3 -m pip install --user uv
     fi
-    uv venv --python 3.11
+    uv venv --python 3.12
     source .venv/bin/activate
 fi
 # Either way, install into whatever venv is now active

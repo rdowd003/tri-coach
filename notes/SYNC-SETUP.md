@@ -5,11 +5,11 @@ _Phase 4 steps 2 and 3. Three triggers, two schedules._
 | Trigger | What runs | When |
 | --- | --- | --- |
 | Menu-bar Shortcut | `tri sync` | On demand |
-| Sync button in Notion (`Sync requested` on a Weeks row) | `tri sync`, through the poll job | Within 15 minutes of the tick |
-| Sunday launchd job | `tri sync`, then `tri plan-next-week` | Sunday 18:00 |
+| Sync button in Notion (`Sync requested` on a Weeks row) | `tri sync`, through the poll job | At the next poll: 09:00, 13:00 or 19:30 |
+| Sunday launchd job | `tri sync`, then `tri plan-next-week`, then a database backup | Sunday 18:00 |
 
 There is no daily run. `tri sync` never plans a week. The Sunday job plans in a second step,
-after sync, so next week is built on data that was just pulled.
+after sync, so next week is built on data that was just pulled, and then backs up the database.
 
 **One sync at a time.** `tri sync` and `tri plan-next-week` hold a lock on
 `data/locks/sync.lock`:
@@ -28,6 +28,11 @@ The kernel drops the lock when the process exits, so a crashed run can't leave i
 
 ## The Sunday job (`com.tricoach.sync`)
 
+`scripts/sync.sh --plan-next-week` runs `tri sync`, `tri plan-next-week`, then
+`scripts/backup_db.sh weekly`, which writes `data/backups/tri_coach-YYYY-MM-DD-weekly.sql.gz`.
+A failed backup is logged in `sync.log` and posts a notification, but doesn't change the job's
+exit code. Old backups are not pruned. The Shortcut and the poll never back up.
+
 Install:
 
 ```bash
@@ -40,7 +45,7 @@ Verify:
 
 ```bash
 launchctl print gui/$UID/com.tricoach.sync | grep -E 'state|last exit|runs'
-launchctl kickstart -p gui/$UID/com.tricoach.sync    # run it now, same as Sunday: sync + plan
+launchctl kickstart -p gui/$UID/com.tricoach.sync    # run it now, same as Sunday: sync + plan + backup
 tail -40 data/logs/sync.log
 ```
 
@@ -56,8 +61,9 @@ run is missed. The menu-bar Shortcut or the Notion button covers that.
 
 ## The Notion poll (`com.tricoach.notion-poll`)
 
-Every 15 minutes, and once when it's loaded, the poll runs `scripts/notion-poll.sh`, which runs
-`tri notion poll`:
+At 09:00, 13:00 and 19:30 daily, and once when it's loaded, the poll runs
+`scripts/notion-poll.sh`, which runs `tri notion poll`. A time missed while the Mac is asleep
+runs once when it wakes:
 
 | Situation | What happens |
 | --- | --- |
@@ -79,13 +85,13 @@ launchctl enable gui/$UID/com.tricoach.notion-poll
 Verify:
 
 ```bash
-launchctl print gui/$UID/com.tricoach.notion-poll | grep -E 'state|last exit|runs|run interval'
+launchctl print gui/$UID/com.tricoach.notion-poll | grep -E 'state|last exit|runs|Hour|Minute'
 tail -5 data/logs/notion-poll.log     # one line per tick: "… poll: idle — nothing requested (…)"
 ```
 
 `RunAtLoad` is on, so the bootstrap itself writes the first line. To test the button end to end:
 1. Tick `Sync requested` on this week's row in Notion.
-2. Run `launchctl kickstart -p gui/$UID/com.tricoach.notion-poll`, or wait for the next tick.
+2. Run `launchctl kickstart -p gui/$UID/com.tricoach.notion-poll`, or wait for the next poll time.
 3. Within a minute `Sync result` should read `running…`. When the sync finishes, it should read
    `ok: …`.
 4. `tail -40 data/logs/sync.log` shows the sync itself.
@@ -143,6 +149,7 @@ WHERE command = 'sync' ORDER BY run_at DESC LIMIT 5;
 | Garmin login needs you | `tri ingest activities -d 3` in a terminal, enter the MFA code |
 | Google Calendar login needs you | `tri calendar setup` in a terminal |
 | database unreachable | Start Docker Desktop, then re-run the Shortcut or tick the box again |
+| tri backup: Weekly database backup failed | Check `data/logs/sync.log`; usually Docker wasn't up. Run `./scripts/backup_db.sh weekly` by hand |
 | tri Notion poll needs attention | The Notion token was refused or a database id is wrong: check `NOTION_*` in `.env` and that both databases are shared with the integration |
 
 To debug a stage without touching Garmin: `tri sync --skip-ingest`. To see what a run would

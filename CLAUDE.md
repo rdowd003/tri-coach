@@ -34,7 +34,7 @@ Senior data engineer. No over-explanation.
 - `tri match` — tag view only; it doesn't know about tagless matching, so `tri sync` is the accurate completion check
 
 ## Scheduling
-- Two launchd jobs (`scripts/launchd/`): Sunday 18:00 sync + plan, and a 15-minute `tri notion poll` that syncs only when `Sync requested` is ticked in Notion. Plus an on-demand menu-bar Shortcut. Setup in notes/SYNC-SETUP.md
+- Two launchd jobs (`scripts/launchd/`): Sunday 18:00 sync + plan + DB backup, and a `tri notion poll` at 09:00, 13:00 and 19:30 daily that syncs only when `Sync requested` is ticked in Notion. Plus an on-demand menu-bar Shortcut. Setup in notes/SYNC-SETUP.md
 - One sync at a time: `tri sync` exits 75 if another holds `data/locks/sync.lock`
 - Unattended runs set `TRI_NON_INTERACTIVE=1`: no MFA prompt, no browser, failures arrive as a macOS notification. Use it to check a command is safe to schedule
 

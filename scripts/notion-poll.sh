@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Entry point for the 15-minute Notion poll (launchd job com.tricoach.notion-poll).
+# Entry point for the Notion poll (launchd job com.tricoach.notion-poll, 09:00, 13:00, 19:30).
 #
 # Runs `tri notion poll`: one Notion read; when `Sync requested` is ticked on this week's or next
 # week's row it runs scripts/sync.sh, which logs to data/logs/sync.log as usual. The poll's own

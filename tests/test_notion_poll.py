@@ -1,4 +1,4 @@
-"""`tri notion poll`: the 15-minute check behind the Sync button.
+"""`tri notion poll`: the scheduled check behind the Sync button (09:00, 13:00, 19:30).
 
 Everything is faked: the Notion transport records calls, sync.sh is a callable, the plan_runs
 read is a callable, and the notifier collects messages. No live Notion, no Garmin, no Postgres.

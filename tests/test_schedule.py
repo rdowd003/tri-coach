@@ -1,4 +1,4 @@
-"""The one schedule: Sunday 18:00, sync then plan-next-week (Phase 4 step 2).
+"""The Sunday schedule: 18:00, sync, plan-next-week, then a DB backup (Phase 4 step 2).
 
 Guards the two deliverables that nothing else exercises — the launchd plist and the wrapper
 script both triggers run. The wrapper is driven with a fake `tri` in a temp project, so these
@@ -65,12 +65,27 @@ def _fake_project(tmp_path: Path) -> Path:
         'echo "CALL: $* non_interactive=${TRI_NON_INTERACTIVE:-unset}" >> "$TRI_CALLS"\n'
     )
     tri.chmod(0o755)
+    _write_backup(tmp_path, exit_code=0)
+    # A stand-in osascript first on PATH, so no test posts a real notification.
+    fake_bin = tmp_path / "fakebin"
+    fake_bin.mkdir()
+    osascript = fake_bin / "osascript"
+    osascript.write_text('#!/bin/zsh\necho "NOTIFY: $*" >> "$TRI_CALLS"\n')
+    osascript.chmod(0o755)
     return tmp_path
+
+
+def _write_backup(project: Path, exit_code: int) -> None:
+    backup = project / "scripts" / "backup_db.sh"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    backup.write_text(f'#!/bin/zsh\necho "CALL: backup $*" >> "$TRI_CALLS"\nexit {exit_code}\n')
+    backup.chmod(0o755)
 
 
 def _run(project: Path, *args: str) -> tuple[int, list[str]]:
     calls = project / "calls.txt"
-    env = {**os.environ, "TRI_PROJECT_DIR": str(project), "TRI_CALLS": str(calls)}
+    env = {**os.environ, "TRI_PROJECT_DIR": str(project), "TRI_CALLS": str(calls),
+           "PATH": f"{project / 'fakebin'}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
     env.pop("TRI_NON_INTERACTIVE", None)  # the script must set this itself
     proc = subprocess.run([str(SYNC_SH), *args], env=env, capture_output=True, text=True)
     lines = calls.read_text().splitlines() if calls.exists() else []
@@ -93,7 +108,24 @@ def test_wrapper_plans_after_syncing(tmp_path):
     assert calls == [
         "CALL: sync non_interactive=1",
         "CALL: plan-next-week non_interactive=1",
+        "CALL: backup weekly",
     ]
+
+
+def test_wrapper_backup_failure_notifies_but_keeps_the_exit_code(tmp_path):
+    project = _fake_project(tmp_path)
+    _write_backup(project, exit_code=1)
+    code, calls = _run(project, "--plan-next-week")
+    assert code == 0
+    assert calls[:3] == [
+        "CALL: sync non_interactive=1",
+        "CALL: plan-next-week non_interactive=1",
+        "CALL: backup weekly",
+    ]
+    assert len(calls) == 4 and calls[3].startswith("NOTIFY:") and "backup failed" in calls[3]
+    log = (project / "data" / "logs" / "sync.log").read_text()
+    assert "backup FAILED" in log
+    assert "exit: sync=0 plan=0" in log
 
 
 def test_wrapper_logs_to_the_project(tmp_path):
@@ -117,7 +149,7 @@ def test_wrapper_plans_even_when_sync_fails(tmp_path):
 
     code, calls = _run(project, "--plan-next-week")
 
-    assert calls == ["CALL: sync", "CALL: plan-next-week"]
+    assert calls == ["CALL: sync", "CALL: plan-next-week", "CALL: backup weekly"]
     assert code == 3
 
 

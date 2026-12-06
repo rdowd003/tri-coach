@@ -59,11 +59,32 @@ You should see your current CTL / ATL / TSB by sport plus recent-weeks summary.
 
 ## Day-to-day usage
 
-```bash
-# Weekly Sunday routine (ingest, rebuild, backup, plan next week)
-tri ingest all --days 7 && tri metrics rebuild && ./scripts/backup_db.sh weekly && tri plan-next-week
+A normal week needs no terminal. Setup for all of this is in `notes/SYNC-SETUP.md`.
 
-# Daily: see today's session
+- **Notion is the daily surface.** The Sessions database shows the week. Set Status, RPE, Feel
+  and Notes there, or change a session's Date to ask for a move.
+- **Sync from Notion:** tick `Sync requested` on this week's row in the Weeks database. A
+  launchd job checks at 09:00, 13:00 and 19:30, runs `tri sync`, and writes the outcome to
+  `Sync result`.
+- **Sync from the Mac:** the **Tri Sync** Shortcut in the menu bar runs `tri sync` immediately.
+- **Sunday 18:00:** a launchd job runs `tri sync`, plans next week and backs up the database to
+  `data/backups/`.
+- **Replans are proposals.** A skipped or moved session makes sync propose a rearrangement on
+  the week's Weeks row. Tick `Approve replan` to apply it at the next sync, or set
+  `Replan` = Discarded.
+- **Tags are optional.** A planned swim, bike or run is matched to an untagged activity of the
+  same sport on the same day. Add an `[id:p…]` tag in the Garmin note only to settle an
+  ambiguous match, or `[custom]` for an off-plan session.
+
+Failures arrive as a macOS notification. Logs are in `data/logs/`.
+
+The commands are still there for anything else:
+
+```bash
+# Sync by hand (same as the Shortcut); --skip-ingest leaves Garmin alone
+tri sync
+
+# See today's session
 tri today
 
 # Log body weight (Monday mornings or whenever)
@@ -182,7 +203,7 @@ tri-coach/
 ## Backups
 
 ```bash
-# Manual backup (recommended weekly)
+# Manual backup (the Sunday job already makes a weekly one)
 ./scripts/backup_db.sh weekly
 
 # Restore (confirms before overwriting)

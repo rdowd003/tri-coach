@@ -3,8 +3,8 @@
 <!--
   The Sunday run: 6 p.m., sync then plan next week.
 
-  The only other job is the 15-minute Notion poll (com.tricoach.notion-poll.plist), which syncs
-  only when the Sync box in Notion is ticked. No daily run. Install instructions:
+  The only other job is the Notion poll (com.tricoach.notion-poll.plist, 09:00, 13:00 and
+  19:30 daily), which syncs only when the Sync box in Notion is ticked. No daily run. Install instructions:
   notes/SYNC-SETUP.md
 
   Weekday 0 is Sunday. Run through `zsh -lc` so $HOME expands and the plist stays portable;

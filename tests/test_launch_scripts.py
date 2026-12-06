@@ -67,11 +67,52 @@ def test_both_wrappers_trim_their_log_before_appending(name):
     assert text.index(f"trim_log data/logs/{log}") < text.index(f"exec >> data/logs/{log}")
 
 
-def test_the_poll_plist_runs_every_fifteen_minutes_non_interactively():
+def test_the_poll_plist_runs_three_times_a_day_non_interactively():
     with open(SCRIPTS / "launchd" / "com.tricoach.notion-poll.plist", "rb") as f:
         plist = plistlib.load(f)
     assert plist["Label"] == "com.tricoach.notion-poll"
-    assert plist["StartInterval"] == 900
+    assert plist["StartCalendarInterval"] == [
+        {"Hour": 9, "Minute": 0},
+        {"Hour": 13, "Minute": 0},
+        {"Hour": 19, "Minute": 30},
+    ]
+    assert "StartInterval" not in plist
+    assert plist["RunAtLoad"] is True
     assert plist["EnvironmentVariables"]["TRI_NON_INTERACTIVE"] == "1"
     assert plist["ProgramArguments"][-1].endswith('scripts/notion-poll.sh"')
-    assert "StartCalendarInterval" not in plist
+
+
+def _backup_project(tmp_path: Path, docker_body: str) -> tuple[Path, dict]:
+    """A copy of backup_db.sh in a temp project (it writes under its own parent dir), with a
+    fake `docker` first on PATH."""
+    project = tmp_path / "project"
+    (project / "scripts").mkdir(parents=True)
+    shutil.copy(SCRIPTS / "backup_db.sh", project / "scripts" / "backup_db.sh")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text("#!/bin/sh\n" + docker_body)
+    docker.chmod(0o755)
+    return project, {"PATH": f"{fake_bin}:/usr/bin:/bin"}
+
+
+def test_a_failed_backup_leaves_no_file_behind(tmp_path):
+    project, env = _backup_project(tmp_path, "echo 'partial dump'\nexit 1\n")
+    proc = subprocess.run(["bash", str(project / "scripts" / "backup_db.sh"), "weekly"],
+                          env=env, capture_output=True, text=True)
+    assert proc.returncode != 0
+    backups = project / "data" / "backups"
+    assert not list(backups.glob("tri_coach-*.sql.gz"))
+    assert not list(backups.glob("*.partial"))
+
+
+def test_a_successful_backup_is_renamed_into_place(tmp_path):
+    project, env = _backup_project(tmp_path, "echo 'dump'\n")
+    proc = subprocess.run(["bash", str(project / "scripts" / "backup_db.sh"), "weekly"],
+                          env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    backups = project / "data" / "backups"
+    [out] = backups.glob("tri_coach-*-weekly.sql.gz")
+    assert subprocess.run(["gzip", "-dc", str(out)], capture_output=True,
+                          text=True).stdout == "dump\n"
+    assert not list(backups.glob("*.partial"))

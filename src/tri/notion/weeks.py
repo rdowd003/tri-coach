@@ -2,7 +2,7 @@
 
 One row per ISO week. Sync writes the week's facts — dates, phase, TSS, CTL/ATL/TSB, a summary,
 when it last ran and what happened. The owner owns three controls that sync only reads: the
-`Sync requested` checkbox (the 15-minute poll, part 5), `Approve replan` (part 4) and the
+`Sync requested` checkbox (the poll, part 5), `Approve replan` (part 4) and the
 `Replan` state.
 """
 
@@ -120,7 +120,7 @@ def read_flags(client: NotionClient, data_source_id: str, plan_id: str) -> WeekF
 def requested_syncs(client: NotionClient, data_source_id: str,
                     plan_ids: list[str]) -> list[WeekFlags]:
     """The week rows among `plan_ids` with `Sync requested` ticked. One query: the only Notion
-    call the 15-minute poll makes when nothing is ticked.
+    call the poll makes when nothing is ticked.
 
     Limited to the given weeks, so a tick left on an old row can't trigger syncs forever.
     """
@@ -181,7 +181,7 @@ def clear_sync_request(client: NotionClient, page_id: str, last_sync,
     """Untick `Sync requested` and record what happened. `last_sync` is an aware datetime.
 
     The poll calls this before the sync runs (result "running…") and again with the outcome.
-    Cleared even when the run fails, so a failing sync can't re-trigger every 15 minutes; the
+    Cleared even when the run fails, so a failing sync can't re-trigger on every tick; the
     reason goes into `Sync result`.
     """
     client.update_page(page_id, {

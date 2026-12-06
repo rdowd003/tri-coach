@@ -1,4 +1,4 @@
-"""tri notion poll — the 15-minute check behind the Sync button in Notion.
+"""tri notion poll — the check behind the Sync button in Notion, at 09:00, 13:00 and 19:30.
 
 Run by the `com.tricoach.notion-poll` launchd job (scripts/notion-poll.sh). One tick:
 
@@ -8,7 +8,7 @@ Run by the `com.tricoach.notion-poll` launchd job (scripts/notion-poll.sh). One 
      Notion unreachable                   → log, exit 0, no notification; next tick retries.
      Nothing ticked                       → log, exit 0.
   4. Ticked: clear the box first (`Sync result` = "running…"), so a tick made during the run
-     survives and a Notion outage after the run can't re-trigger Garmin every 15 minutes.
+     survives and a Notion outage after the run can't re-trigger Garmin on every tick.
   5. Run scripts/sync.sh. If another sync took the lock in the meantime (exit 75), tick the box
      again and stop.
   6. Write the outcome from the run's planning.plan_runs row to `Sync result` and `Last sync`.
@@ -165,7 +165,7 @@ def _is_unreachable(error: Exception) -> bool:
 
 def _notify_config_error_once(message: str, notifier: Callable, today: date,
                               stamp: Path) -> None:
-    """A token Notion refuses won't fix itself, but notifying every 15 minutes is noise."""
+    """A token Notion refuses won't fix itself, but notifying on every tick is noise."""
     try:
         if stamp.exists() and stamp.read_text().strip() == today.isoformat():
             return

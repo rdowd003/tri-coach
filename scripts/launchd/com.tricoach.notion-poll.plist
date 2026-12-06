@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  The Sync button: every 15 minutes, check the Notion Weeks database for "Sync requested".
+  The Sync button: three times a day (09:00, 13:00, 19:30), check the Notion Weeks database
+  for "Sync requested".
 
   An idle tick is one Notion read: no Garmin, Google or Postgres. When this week's or next
   week's box is ticked it runs scripts/sync.sh once, then clears the box and writes "Sync result"
@@ -9,6 +10,7 @@
   tick is skipped and the box left ticked. Install instructions: notes/SYNC-SETUP.md
 
   launchd never starts a second copy while one is running, so a slow sync can't stack ticks.
+  A time missed while the Mac sleeps runs once on wake.
   Run through `zsh -lc` so $HOME expands; notion-poll.sh pins the project directory, the
   virtualenv and the log, and sets TRI_NON_INTERACTIVE.
 -->
@@ -24,8 +26,27 @@
         <string>"$HOME/Repositories/tri-coach/scripts/notion-poll.sh"</string>
     </array>
 
-    <key>StartInterval</key>
-    <integer>900</integer>
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key>
+            <integer>9</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>13</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key>
+            <integer>19</integer>
+            <key>Minute</key>
+            <integer>30</integer>
+        </dict>
+    </array>
 
     <key>EnvironmentVariables</key>
     <dict>

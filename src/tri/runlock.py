@@ -1,7 +1,7 @@
 """One sync at a time.
 
 `tri sync` and `tri plan-next-week` hold an exclusive `flock` on `data/locks/sync.lock`. The
-Sunday job, the menu-bar Shortcut, a manual run and the 15-minute Notion poll all start a sync
+Sunday job, the menu-bar Shortcut, a manual run and the Notion poll all start a sync
 through `tri sync`, so this one lock covers them all.
 
 flock is released by the kernel when the process exits, crash included, so a dead run can't
