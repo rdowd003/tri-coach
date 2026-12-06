@@ -134,6 +134,49 @@ The poll needs Docker only when a box is ticked. An idle tick never touches Post
    allow it. Nothing is shown while it runs — watch `data/logs/sync.log` or wait for a
    notification.
 
+## Zwift workouts (`tri zwift install`)
+
+Bike workouts reach Zwift as `.zwo` files in `~/Documents/Zwift/Workouts/4808992/` (set
+`ZWIFT_WORKOUTS_DIR` in `.env` to change it). This is **run by hand, never by launchd**: macOS
+blocks a launchd job from writing into Documents, and the jobs above don't have Full Disk Access.
+
+`tri zwift install`:
+1. Refuses if Zwift is running. It checks `ps -axo comm=` for `ZwiftAppSilicon`, `ZwiftApp` or
+   `ZwiftLauncher-OSX`. Quit Zwift first.
+2. Exports every bike workout into `data/zwift/`, versioned as `tri_<workout id>_v<N>.zwo`.
+   N goes up only when the content changes, and a name is never reused. Zwift remembers deleted
+   files, and an overwritten file never reaches the iPad. `data/zwift/manifest.json` records the
+   versions. Don't delete it: without it, numbering restarts above whatever `tri_` files are still
+   in the Zwift folder.
+3. Copies new versions into the Zwift folder, then deletes `tri_*_v*.zwo` files that aren't a
+   current version. Nothing else in the folder is touched: not `workouts.files`, and not your own
+   builder workouts.
+4. Prints `N new, N replaced, N removed, N unchanged`, then opens Zwift (`--no-open` to skip).
+
+Open Zwift on the Mac once after an install. That is what uploads the new files. Then the iPad
+shows them, after a relaunch if it was already open.
+
+**Documents permission.** The first run asks "… would like to access files in your Documents
+folder" for whichever app runs it (Terminal, iTerm, or Shortcuts). Allow it. That grants the
+Documents folder only, for that app only, not Full Disk Access. If it was denied, install says so;
+turn it on in System Settings → Privacy & Security → Files and Folders → (the app) → Documents
+Folder.
+
+### The Tri Zwift Shortcut
+
+1. Shortcuts → File → New Shortcut, name it **Tri Zwift**.
+2. Add **Run Shell Script**. **Shell** `/bin/zsh`, **Pass Input** `to stdin`, script:
+
+   ```
+   "$HOME/Repositories/tri-coach/scripts/zwift-install.sh"
+   ```
+
+3. ⓘ → **Pin in Menu Bar**.
+4. Run it once from the Shortcuts window and allow the Documents prompt (it asks for Shortcuts).
+
+The script appends to `data/logs/zwift-install.log`. The summary line arrives as a notification,
+titled "Tri Zwift: not installed" when it refused, e.g. because Zwift was running.
+
 ## When something breaks
 
 Sync posts a macOS notification and leaves the plan untouched. `planning.plan_runs` has a row

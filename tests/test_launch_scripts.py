@@ -55,7 +55,7 @@ def test_the_defaults_are_one_megabyte_and_two_thousand_lines(tmp_path):
     assert len(lines) == 2000 and lines[-1].startswith("0005999")
 
 
-@pytest.mark.parametrize("name", ["sync.sh", "notion-poll.sh", "trim-log.sh"])
+@pytest.mark.parametrize("name", ["sync.sh", "notion-poll.sh", "trim-log.sh", "zwift-install.sh"])
 def test_scripts_parse(name):
     subprocess.run(["zsh", "-n", str(SCRIPTS / name)], check=True)
 
@@ -116,3 +116,48 @@ def test_a_successful_backup_is_renamed_into_place(tmp_path):
     assert subprocess.run(["gzip", "-dc", str(out)], capture_output=True,
                           text=True).stdout == "dump\n"
     assert not list(backups.glob("*.partial"))
+
+
+def _zwift_wrapper_project(tmp_path: Path, tri_body: str) -> tuple[Path, dict]:
+    project = tmp_path / "project"
+    (project / ".venv" / "bin").mkdir(parents=True)
+    (project / "scripts").mkdir()
+    shutil.copy(SCRIPTS / "trim-log.sh", project / "scripts" / "trim-log.sh")
+    tri = project / ".venv" / "bin" / "tri"
+    tri.write_text("#!/bin/zsh\n" + tri_body)
+    tri.chmod(0o755)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    osascript = fake_bin / "osascript"
+    osascript.write_text('#!/bin/zsh\necho "$*" >> "$NOTIFY_LOG"\n')
+    osascript.chmod(0o755)
+    env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "TRI_PROJECT_DIR": str(project),
+           "NOTIFY_LOG": str(tmp_path / "notify.txt"), "HOME": str(tmp_path)}
+    return project, env
+
+
+def test_the_zwift_wrapper_passes_args_logs_and_notifies_the_summary(tmp_path):
+    project, env = _zwift_wrapper_project(
+        tmp_path, 'echo "args: $*"\necho "2 new, 1 replaced, 0 removed, 25 unchanged"\n')
+    proc = subprocess.run([str(SCRIPTS / "zwift-install.sh"), "--no-open"], env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    log = (project / "data" / "logs" / "zwift-install.log").read_text()
+    assert "args: zwift install --no-open" in log and "--- exit: 0" in log
+    notify = (tmp_path / "notify.txt").read_text()
+    assert "2 new, 1 replaced, 0 removed, 25 unchanged" in notify and '"Tri Zwift"' in notify
+
+
+def test_the_zwift_wrapper_reports_a_refusal(tmp_path):
+    project, env = _zwift_wrapper_project(
+        tmp_path, 'echo "tri zwift install: Zwift is running (ZwiftAppSilicon). Quit Zwift" >&2\nexit 1\n')
+    proc = subprocess.run([str(SCRIPTS / "zwift-install.sh")], env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 1
+    notify = (tmp_path / "notify.txt").read_text()
+    assert "Zwift is running" in notify and "not installed" in notify
+
+
+def test_the_zwift_wrapper_is_executable():
+    import os
+    assert os.access(SCRIPTS / "zwift-install.sh", os.X_OK)

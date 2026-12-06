@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     notion_sessions_ds_id: str = ""
     notion_weeks_ds_id: str = ""
 
+    # Zwift (Phase 4 step 4). The one place the Zwift id lives; override with ZWIFT_WORKOUTS_DIR.
+    zwift_workouts_dir: Path = Path("~/Documents/Zwift/Workouts/4808992")
+
     @property
     def notion_configured(self) -> bool:
         """True when sync can talk to Notion. False makes the Notion stages skip, not fail."""

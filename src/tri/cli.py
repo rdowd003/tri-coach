@@ -15,6 +15,7 @@ from tri.commands import (
     sync,
     today,
     weight,
+    zwift,
 )
 from tri.logging_setup import setup_logging
 
@@ -39,6 +40,7 @@ app.command("plan-next-week")(plan_week.plan_next_week_cmd)
 app.command("replan")(replan.replan_cmd)
 app.command("sync")(sync.sync_cmd)
 app.add_typer(notion.app, name="notion", help="Notion: the Sync button poll")
+app.add_typer(zwift.app, name="zwift", help="Zwift: export bike workouts as .zwo, install them")
 
 
 @app.callback()

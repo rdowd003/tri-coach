@@ -50,3 +50,4 @@ data/logs/
 *.duckdb
 data/locks/
 data/backups/
+data/zwift/
